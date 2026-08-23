@@ -1,0 +1,14 @@
+[package]
+name = "go-chart-widget"
+version = "0.1.0"
+edition = "2024"
+description = "A fast, stateless, interactive Go (Baduk / Weiqi) winrate and score lead evaluation chart widget for Iced"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+iced = { version = "0.14", features = ["canvas", "svg", "advanced"] }
+libgo-core = { path = "../libgo-core", optional = true }
+
+[features]
+default = ["libgo-core"]
+libgo-core = ["dep:libgo-core"]

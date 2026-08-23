@@ -1,0 +1,3 @@
+[workspace]
+resolver = "3"
+members = ["go-board-widget", "go-chart-widget", "go-gui","libgo-core", "libgo-engine", "libgo-gtp"]

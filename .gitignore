@@ -1,0 +1,7 @@
+/target
+/ai_artifacts
+/gtp_logs
+/analysis_logs
+.DS_Store
+*.swp
+*.log

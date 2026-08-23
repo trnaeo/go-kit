@@ -1,0 +1,9 @@
+[package]
+name = "libgo-core"
+version = "0.1.0"
+edition = "2024"
+description = "A zero-allocation, const-generic Go (Baduk / Weiqi) engine core in Rust"
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+
+[dependencies]

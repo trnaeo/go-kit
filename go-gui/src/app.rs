@@ -1,0 +1,1601 @@
+use std::fs;
+use std::time::Duration;
+
+use go_board_widget::{
+    BoardCache, BoardData, BoardEvent, FreehandShape, HeatmapPoint, Marker, Point, StoneColor,
+};
+use iced::widget::{column, container, row, text};
+use iced::{Element, Length, Subscription, Task};
+use libgo_core::coord::Point as CorePoint;
+use libgo_core::rules::RuleSet;
+use libgo_core::tree::{NodeId, PropertyKey, PropertyValue};
+use libgo_engine::{GtpCommand, GtpResponse};
+
+use crate::config::{load_config, save_config, AppConfig, EngineProfile};
+use crate::engine::{engine_subscription, test_engine_connection, EngineManager, EngineSlot, EngineStatus};
+use crate::game::{ActiveGame, PlayerController, PlayerInfo};
+use crate::messages::{AppMode, ConfigCategory, EditTool, Message};
+use crate::styles::{card_container, dark_window_container, TEXT_PRIMARY};
+use crate::util::coord::{core_to_widget, gtp_to_widget, widget_to_gtp};
+use crate::util::file_dialog::{pick_engine_executable, pick_sgf_open, pick_sgf_save};
+use crate::views::{
+    view_config, view_edit, view_header, view_play, ConfigState, EditState, PlayState,
+};
+
+/// Central state of the `go-gui` application following the Elm Architecture.
+pub struct GoGuiApp {
+    mode: AppMode,
+    game: ActiveGame,
+    board_data: BoardData,
+    board_cache: BoardCache,
+    config: AppConfig,
+    engine_mgr: EngineManager,
+    play_state: PlayState,
+    edit_state: EditState,
+    config_state: ConfigState,
+    hover_point: Option<Point>,
+    toast_message: Option<String>,
+    is_bot_match_running: bool,
+    latest_analysis: Option<libgo_gtp::AnalysisInfo>,
+}
+
+impl Default for GoGuiApp {
+    fn default() -> Self {
+        let config = load_config();
+        let ruleset = if config.rules.ruleset == "chinese" {
+            RuleSet::Chinese
+        } else {
+            RuleSet::Japanese
+        };
+        let game = ActiveGame::new(config.rules.board_size, ruleset, config.rules.komi);
+        let mut board_data = game.to_board_data();
+        board_data.show_coordinates = config.appearance.show_coordinates;
+
+        let num_engines = config.engines.len();
+
+        let mut app = Self {
+            mode: AppMode::Play,
+            game,
+            board_data,
+            board_cache: BoardCache::new(),
+            config,
+            engine_mgr: EngineManager::new(),
+            play_state: PlayState::default(),
+            edit_state: EditState::default(),
+            config_state: ConfigState {
+                active_category: ConfigCategory::Engines,
+                engine_test_results: vec![None; num_engines],
+                testing_engine_index: None,
+            },
+            hover_point: None,
+            toast_message: None,
+            is_bot_match_running: false,
+            latest_analysis: None,
+        };
+        app.engine_mgr.set_debug_logging(app.config.system.debug_gtp_logging);
+        app.update_live_evaluation();
+        app
+    }
+}
+
+impl GoGuiApp {
+    /// Elm Architecture: Subscriptions for reactive background events (GTP streams, timers).
+    pub fn subscription(&self) -> Subscription<Message> {
+        let mut subs = Vec::new();
+        for slot in self.engine_mgr.active_slots() {
+            if let Some(rx) = self.engine_mgr.response_receiver(slot) {
+                subs.push(engine_subscription(slot, rx));
+            }
+        }
+
+        if subs.is_empty() {
+            Subscription::none()
+        } else {
+            Subscription::batch(subs)
+        }
+    }
+
+    /// Elm Architecture: State update logic.
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            // --- Mode Navigation ---
+            Message::SelectMode(new_mode) => {
+                self.mode = new_mode;
+                if new_mode == AppMode::Edit {
+                    self.edit_state.sync_with_game(&self.game);
+                }
+                self.sync_board_presentation();
+                Task::none()
+            }
+
+            // --- Board Widget Events ---
+            Message::Board(event) => match event {
+                BoardEvent::Hovered(point_opt) => {
+                    self.hover_point = point_opt;
+                    self.update_hover_preview();
+                    Task::none()
+                }
+                BoardEvent::Clicked { point, .. } => {
+                    self.handle_board_click(point)
+                }
+                BoardEvent::DragEnded { from, to, .. } => {
+                    if from != to {
+                        self.board_data.shapes.push(FreehandShape::Arrow {
+                            from,
+                            to,
+                            color: None,
+                            width: None,
+                        });
+                    }
+                    Task::none()
+                }
+                _ => Task::none(),
+            },
+
+            // --- Game Actions ---
+            Message::PlayAt(point) => self.handle_board_click(point),
+
+            Message::Pass => {
+                let current_turn = self.game.current_turn();
+                match self.game.pass() {
+                    Ok(_) => {
+                        self.board_cache.invalidate_stones();
+                        self.sync_board_presentation();
+                        self.set_toast(format!("Pass: {:?}", current_turn));
+                        self.forward_move_to_engines(None, current_turn, libgo_gtp::Vertex::Pass);
+                        self.trigger_ai_analysis_if_active();
+                        if self.game.is_game_over() || self.game.consecutive_passes() >= 2 {
+                            return self.enter_scoring_phase();
+                        }
+                        self.trigger_next_bot_move_if_needed()
+                    }
+                    Err(err) => {
+                        self.set_toast(format!("Invalid move: {err}"));
+                        Task::none()
+                    }
+                }
+            }
+
+            Message::Resign => {
+                let turn = self.game.current_turn();
+                self.game.resign(turn);
+                self.is_bot_match_running = false;
+                self.set_toast(format!("Resignation: {:?} resigned the game.", turn));
+                self.sync_board_presentation();
+                Task::none()
+            }
+
+            Message::NewGame => {
+                let ruleset = if self.config.rules.ruleset == "chinese" {
+                    RuleSet::Chinese
+                } else {
+                    RuleSet::Japanese
+                };
+                self.game = ActiveGame::new(
+                    self.config.rules.board_size,
+                    ruleset,
+                    self.config.rules.komi,
+                );
+                self.board_cache.clear();
+                self.sync_board_presentation();
+                self.is_bot_match_running = false;
+                self.set_toast("New game started.".to_string());
+
+                if self.engine_mgr.is_any_running() {
+                    self.engine_mgr.broadcast_command(GtpCommand::ClearBoard);
+                    self.engine_mgr.broadcast_command(GtpCommand::BoardSize(self.game.board_size() as u8));
+                }
+                self.trigger_ai_analysis_if_active();
+                Task::none()
+            }
+
+            Message::OpenSgfPrompt => {
+                Task::perform(pick_sgf_open(), Message::SgfFileOpened)
+            }
+
+            Message::SgfFileOpened(path_opt) => {
+                if let Some(path) = path_opt {
+                    match fs::read_to_string(&path) {
+                        Ok(content) => match ActiveGame::from_sgf(&content) {
+                            Ok(loaded_game) => {
+                                self.game = loaded_game;
+                                self.board_cache.clear();
+                                self.sync_board_presentation();
+                                self.is_bot_match_running = false;
+                                self.set_toast(format!("SGF loaded successfully: {:?}", path.file_name().unwrap_or_default()));
+                                for slot in self.engine_mgr.active_slots() {
+                                    self.sync_engine_slot_with_game(slot);
+                                }
+                                self.trigger_ai_analysis_if_active();
+                            }
+                            Err(e) => self.set_toast(format!("SGF parse error: {e}")),
+                        },
+                        Err(e) => self.set_toast(format!("Failed to read file: {e}")),
+                    }
+                }
+                Task::none()
+            }
+
+            Message::SaveSgfPrompt => {
+                Task::perform(pick_sgf_save(Some("game.sgf")), Message::SgfSavePathChosen)
+            }
+
+            Message::SgfSavePathChosen(path_opt) => {
+                if let Some(path) = path_opt {
+                    let sgf_content = self.game.to_sgf();
+                    match fs::write(&path, sgf_content) {
+                        Ok(_) => self.set_toast(format!("SGF saved: {:?}", path.file_name().unwrap_or_default())),
+                        Err(e) => self.set_toast(format!("Save error: {e}")),
+                    }
+                }
+                Task::none()
+            }
+
+            Message::NavigateTo(node_id) => {
+                if self.game.navigate_to(node_id) {
+                    self.board_cache.invalidate_stones();
+                    self.sync_board_presentation();
+                    if self.mode == AppMode::Edit {
+                        self.edit_state.comment_input = self.game.current_comment();
+                    }
+                    for slot in self.engine_mgr.active_slots() {
+                        self.sync_engine_slot_with_game(slot);
+                    }
+                    self.trigger_ai_analysis_if_active();
+                }
+                Task::none()
+            }
+
+            Message::JumpToStart => {
+                let root_id = self.game.tree().root;
+                self.update(Message::NavigateTo(root_id))
+            }
+
+            Message::JumpToEnd => {
+                let last_id = self.game.tree().mainline().last().map(|n| n.id).unwrap_or(self.game.tree().root);
+                self.update(Message::NavigateTo(last_id))
+            }
+
+            Message::StepForward => {
+                if let Some(first_child) = self.game.tree().nodes[self.game.tree().current.0].first_child {
+                    self.update(Message::NavigateTo(first_child))
+                } else {
+                    Task::none()
+                }
+            }
+
+            Message::StepBackward => {
+                if let Some(parent_id) = self.game.tree().nodes[self.game.tree().current.0].parent {
+                    self.update(Message::NavigateTo(parent_id))
+                } else {
+                    Task::none()
+                }
+            }
+
+            // --- Engine & Bot Match Actions ---
+            Message::ToggleBotMatch => {
+                self.is_bot_match_running = !self.is_bot_match_running;
+                if self.is_bot_match_running {
+                    self.start_required_engines_for_players();
+                    self.set_toast("Bot vs Bot match started.".to_string());
+                    self.trigger_next_bot_move_if_needed()
+                } else {
+                    self.set_toast("Bot match paused.".to_string());
+                    Task::none()
+                }
+            }
+
+            Message::ToggleEngine => {
+                if self.engine_mgr.is_any_running() {
+                    self.engine_mgr.stop_all();
+                    self.is_bot_match_running = false;
+                    self.set_toast("Go engine stopped.".to_string());
+                    Task::none()
+                } else {
+                    self.start_required_engines_for_players();
+                    self.set_toast("Go engine started.".to_string());
+                    self.trigger_next_bot_move_if_needed()
+                }
+            }
+
+            Message::StartEngine(idx) => {
+                if let Some(profile) = self.config.engines.get(idx).cloned() {
+                    let _ = self.engine_mgr.start_slot(EngineSlot::General, idx, &profile);
+                    self.sync_engine_slot_with_game(EngineSlot::General);
+                    self.trigger_ai_analysis_if_active();
+                }
+                Task::none()
+            }
+
+            Message::StopEngine => {
+                self.engine_mgr.stop_all();
+                self.is_bot_match_running = false;
+                Task::none()
+            }
+
+            Message::ToggleContinuousAnalysis => {
+                let active = !self.engine_mgr.is_continuous_analyzing();
+                self.engine_mgr.set_continuous_analyzing(active);
+                if active {
+                    if !self.engine_mgr.is_slot_running(EngineSlot::General) {
+                        let idx = self.config.active_engine_index.unwrap_or(0);
+                        if let Some(profile) = self.config.engines.get(idx).cloned() {
+                            let _ = self.engine_mgr.start_slot(EngineSlot::General, idx, &profile);
+                        }
+                    }
+                    if self.engine_mgr.is_slot_running(EngineSlot::General) {
+                        self.sync_engine_slot_with_game(EngineSlot::General);
+                        self.trigger_ai_analysis_if_active();
+                    }
+                    self.set_toast("AI Continuous Analysis started.".to_string());
+                } else {
+                    if self.engine_mgr.is_slot_running(EngineSlot::General) {
+                        let _ = self.engine_mgr.send_slot_raw(EngineSlot::General, "\n");
+                    }
+                    self.board_data.heatmap.clear();
+                    self.latest_analysis = None;
+                    self.set_toast("AI Continuous Analysis paused.".to_string());
+                }
+                Task::none()
+            }
+
+            Message::TriggerBotMove(color) => {
+                let delay = self.config.system.bot_move_delay_ms;
+                Task::perform(
+                    async move {
+                        let (tx, rx) = iced::futures::channel::oneshot::channel();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(delay));
+                            let _ = tx.send(());
+                        });
+                        let _ = rx.await;
+                    },
+                    move |_| Message::BotMoveDelayPassed(color),
+                )
+            }
+
+            Message::BotMoveDelayPassed(color) => {
+                if self.game.current_turn() != color {
+                    return Task::none();
+                }
+
+                let slot = match color {
+                    StoneColor::Black => {
+                        if self.engine_mgr.is_slot_running(EngineSlot::Black) {
+                            EngineSlot::Black
+                        } else {
+                            EngineSlot::General
+                        }
+                    }
+                    StoneColor::White => {
+                        if self.engine_mgr.is_slot_running(EngineSlot::White) {
+                            EngineSlot::White
+                        } else {
+                            EngineSlot::General
+                        }
+                    }
+                };
+
+                if self.engine_mgr.is_slot_running(slot) {
+                    self.engine_mgr.set_status(slot, EngineStatus::Thinking);
+                    let gtp_color = stone_color_to_gtp(color);
+                    let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::GenMove(gtp_color));
+                }
+                Task::none()
+            }
+
+            Message::EngineResponse(slot, resp) => {
+                match resp {
+                    GtpResponse::Success { text, .. } => {
+                        self.engine_mgr.set_status(slot, EngineStatus::Idle);
+                        self.engine_mgr.add_log(Some(slot), false, text.clone());
+
+                        // If response is a move result from genmove
+                        let trimmed = text.trim();
+                        if let Ok((_, vertex)) = libgo_gtp::parse_vertex(trimmed) {
+                            match vertex {
+                                libgo_gtp::Vertex::Pass => {
+                                    let current_turn = self.game.current_turn();
+                                    let _ = self.game.pass();
+                                    self.board_cache.invalidate_stones();
+                                    self.sync_board_presentation();
+                                    self.set_toast(format!("Bot ({slot:?}) played Pass."));
+                                    // Forward pass ONLY to other engines, NOT to slot that generated it!
+                                    self.forward_move_to_engines(Some(slot), current_turn, libgo_gtp::Vertex::Pass);
+                                    self.trigger_ai_analysis_if_active();
+                                    if self.game.is_game_over() || self.game.consecutive_passes() >= 2 {
+                                        return self.enter_scoring_phase();
+                                    }
+                                    return self.trigger_next_bot_move_if_needed();
+                                }
+                                libgo_gtp::Vertex::Resign => {
+                                    let turn = self.game.current_turn();
+                                    self.game.resign(turn);
+                                    self.is_bot_match_running = false;
+                                    self.set_toast(format!("Bot ({slot:?}) resigned."));
+                                    self.sync_board_presentation();
+                                    return Task::none();
+                                }
+                                libgo_gtp::Vertex::Point(..) => {
+                                    if let Some(widget_pt) = gtp_to_widget(&vertex, self.game.board_size()) {
+                                        let current_turn = self.game.current_turn();
+                                        if self.game.play_at(widget_pt).is_ok() {
+                                            self.board_cache.invalidate_stones();
+                                            self.sync_board_presentation();
+                                            // Forward move ONLY to other engines, NOT to slot that generated it!
+                                            self.forward_move_to_engines(Some(slot), current_turn, vertex);
+                                            self.trigger_ai_analysis_if_active();
+                                            return self.trigger_next_bot_move_if_needed();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    GtpResponse::Error { message, .. } => {
+                        self.engine_mgr.set_status(slot, EngineStatus::Idle);
+                        self.engine_mgr.add_log(Some(slot), false, format!("Error: {message}"));
+                    }
+                    GtpResponse::Analyze(info) => {
+                        self.handle_ai_analysis(info);
+                    }
+                    _ => {}
+                }
+                Task::none()
+            }
+
+            Message::GtpInputChanged(text) => {
+                match self.mode {
+                    AppMode::Play => self.play_state.gtp_input = text,
+                    AppMode::Edit => self.edit_state.gtp_input = text,
+                    AppMode::Config => {}
+                }
+                Task::none()
+            }
+
+            Message::SendGtpInput => {
+                let (cmd, target_slot) = match self.mode {
+                    AppMode::Play => {
+                        let cmd = self.play_state.gtp_input.trim().to_string();
+                        self.play_state.gtp_input.clear();
+                        (cmd, self.play_state.console_target_slot)
+                    }
+                    AppMode::Edit => {
+                        let cmd = self.edit_state.gtp_input.trim().to_string();
+                        self.edit_state.gtp_input.clear();
+                        (cmd, self.edit_state.console_target_slot)
+                    }
+                    AppMode::Config => (String::new(), None),
+                };
+
+                if !cmd.is_empty() {
+                    let res = if let Some(slot) = target_slot {
+                        self.engine_mgr.send_slot_raw(slot, &cmd)
+                    } else {
+                        self.engine_mgr.send_raw_str(&cmd)
+                    };
+                    if let Err(e) = res {
+                        self.set_toast(format!("Failed to send GTP command: {e}"));
+                    }
+                }
+                Task::none()
+            }
+
+            Message::ClearGtpLogs => {
+                self.engine_mgr.clear_logs();
+                Task::none()
+            }
+
+            Message::SelectConsoleTargetSlot(slot) => {
+                self.play_state.console_target_slot = slot;
+                self.edit_state.console_target_slot = slot;
+                Task::none()
+            }
+
+            Message::ToggleCandidateMoves => {
+                self.play_state.show_candidate_moves = !self.play_state.show_candidate_moves;
+                self.edit_state.show_candidate_moves = !self.edit_state.show_candidate_moves;
+                if !self.play_state.show_candidate_moves {
+                    self.board_data.heatmap.clear();
+                }
+                self.board_cache.invalidate_stones();
+                Task::none()
+            }
+
+            Message::TogglePvPreview => {
+                self.play_state.show_pv_preview = !self.play_state.show_pv_preview;
+                self.edit_state.show_pv_preview = !self.edit_state.show_pv_preview;
+                Task::none()
+            }
+
+            Message::ToggleOwnershipHeatmap => {
+                self.play_state.show_ownership_heatmap = !self.play_state.show_ownership_heatmap;
+                self.edit_state.show_ownership_heatmap = !self.edit_state.show_ownership_heatmap;
+                self.sync_board_presentation();
+                Task::none()
+            }
+
+            Message::TestEngine(idx) => {
+                if let Some(profile) = self.config.engines.get(idx).cloned() {
+                    self.config_state.testing_engine_index = Some(idx);
+                    let exe = profile.executable;
+                    let args = profile.args;
+                    let dir = profile.working_dir;
+                    let timeout = Duration::from_millis(profile.timeout_ms);
+                    return Task::perform(
+                        test_engine_connection(exe, args, dir, timeout),
+                        move |res| Message::EngineTestFinished(idx, res),
+                    );
+                }
+                Task::none()
+            }
+
+            Message::EngineTestFinished(idx, res) => {
+                self.config_state.testing_engine_index = None;
+                if idx < self.config_state.engine_test_results.len() {
+                    self.config_state.engine_test_results[idx] = Some(res);
+                }
+                Task::none()
+            }
+
+            Message::EngineDisconnected(slot) => {
+                self.engine_mgr.notify_disconnected(slot);
+                self.is_bot_match_running = false;
+                self.set_toast(format!("Go engine [{}] process disconnected or exited.", slot.label()));
+                Task::none()
+            }
+
+            // --- Play Mode UI ---
+            Message::SetPlayTab(tab) => {
+                self.play_state.active_tab = tab;
+                Task::none()
+            }
+
+            // --- Edit Mode UI ---
+            Message::SetEditRightTab(tab) => {
+                self.edit_state.active_tab = tab;
+                Task::none()
+            }
+
+            Message::SetEditTool(tool) => {
+                self.edit_state.active_tool = tool;
+                Task::none()
+            }
+
+            Message::CommentChanged(text) => {
+                self.edit_state.comment_input = text;
+                Task::none()
+            }
+
+            Message::ApplyComment => {
+                let text = self.edit_state.comment_input.clone();
+                self.game.set_current_comment(text);
+                self.set_toast("Comment saved to node.".to_string());
+                Task::none()
+            }
+
+            Message::SelectTreeNode(node_id) => {
+                self.update(Message::NavigateTo(node_id))
+            }
+
+            Message::PvMoveHovered(point_opt) => {
+                if let Some(pt) = point_opt {
+                    self.board_data.ghost_stone = Some((pt, self.game.current_turn()));
+                } else {
+                    self.board_data.ghost_stone = None;
+                }
+                Task::none()
+            }
+
+            Message::EditBoardSize(size) => {
+                self.edit_state.board_size = size;
+                Task::none()
+            }
+
+            Message::EditKomi(komi) => {
+                self.edit_state.komi = komi;
+                Task::none()
+            }
+
+            Message::EditHandicap(handicap) => {
+                self.edit_state.handicap = handicap;
+                Task::none()
+            }
+
+            Message::EditRuleset(ruleset) => {
+                self.edit_state.ruleset = ruleset;
+                Task::none()
+            }
+
+            Message::EditPlayerName(color, name) => {
+                match color {
+                    StoneColor::Black => self.edit_state.player_black_name = name,
+                    StoneColor::White => self.edit_state.player_white_name = name,
+                }
+                Task::none()
+            }
+
+            Message::EditPlayerRank(color, rank) => {
+                match color {
+                    StoneColor::Black => self.edit_state.player_black_rank = rank,
+                    StoneColor::White => self.edit_state.player_white_rank = rank,
+                }
+                Task::none()
+            }
+
+            Message::EditPlayerController(color, ctrl) => {
+                match color {
+                    StoneColor::Black => self.edit_state.player_black_controller = ctrl,
+                    StoneColor::White => self.edit_state.player_white_controller = ctrl,
+                }
+                Task::none()
+            }
+
+            Message::ApplyGameInfo => {
+                self.game.resize_board(self.edit_state.board_size);
+                self.game.set_komi(self.edit_state.komi);
+                self.game.set_handicap(self.edit_state.handicap);
+                self.game.set_ruleset(&self.edit_state.ruleset);
+                self.game.set_player_black(PlayerInfo::new(
+                    &self.edit_state.player_black_name,
+                    &self.edit_state.player_black_rank,
+                    self.edit_state.player_black_controller.clone(),
+                ));
+                self.game.set_player_white(PlayerInfo::new(
+                    &self.edit_state.player_white_name,
+                    &self.edit_state.player_white_rank,
+                    self.edit_state.player_white_controller.clone(),
+                ));
+                self.board_cache.clear();
+                self.sync_board_presentation();
+                for slot in self.engine_mgr.active_slots() {
+                    self.sync_engine_slot_with_game(slot);
+                }
+                self.set_toast("Game rules & player info applied and synced to SGF.".to_string());
+                Task::none()
+            }
+
+            // --- Config Mode UI ---
+            Message::SelectConfigCategory(cat) => {
+                self.config_state.active_category = cat;
+                Task::none()
+            }
+
+            Message::AddEngineProfile => {
+                self.config.engines.push(EngineProfile::new(
+                    "New Engine",
+                    "katago",
+                    "gtp",
+                ));
+                self.config_state.engine_test_results.push(None);
+                let _ = save_config(&self.config);
+                Task::none()
+            }
+
+            Message::EditEngineName(idx, name) => {
+                if let Some(engine) = self.config.engines.get_mut(idx) {
+                    engine.name = name;
+                }
+                Task::none()
+            }
+
+            Message::EditEngineExecutable(idx, exe) => {
+                if let Some(engine) = self.config.engines.get_mut(idx) {
+                    engine.executable = exe;
+                }
+                Task::none()
+            }
+
+            Message::EditEngineArgs(idx, args) => {
+                if let Some(engine) = self.config.engines.get_mut(idx) {
+                    engine.args = args;
+                }
+                Task::none()
+            }
+
+            Message::EditEngineTimeout(idx, timeout_ms) => {
+                if let Some(engine) = self.config.engines.get_mut(idx) {
+                    engine.timeout_ms = timeout_ms;
+                    let _ = save_config(&self.config);
+                }
+                Task::none()
+            }
+
+            Message::BrowseEnginePath(idx) => {
+                Task::perform(pick_engine_executable(), move |path| {
+                    Message::EnginePathChosen(idx, path)
+                })
+            }
+
+            Message::EnginePathChosen(idx, path_opt) => {
+                if let Some(path) = path_opt {
+                    if let Some(engine) = self.config.engines.get_mut(idx) {
+                        engine.executable = path.to_string_lossy().to_string();
+                    }
+                }
+                Task::none()
+            }
+
+            Message::DeleteEngineProfile(idx) => {
+                if idx < self.config.engines.len() {
+                    self.config.engines.remove(idx);
+                    if idx < self.config_state.engine_test_results.len() {
+                        self.config_state.engine_test_results.remove(idx);
+                    }
+                    if self.config.active_engine_index == Some(idx) {
+                        self.config.active_engine_index = if self.config.engines.is_empty() {
+                            None
+                        } else {
+                            Some(0)
+                        };
+                    }
+                    let _ = save_config(&self.config);
+                }
+                Task::none()
+            }
+
+            Message::SetActiveEngine(idx) => {
+                self.config.active_engine_index = Some(idx);
+                let _ = save_config(&self.config);
+                Task::none()
+            }
+
+            Message::UpdateTheme(theme_choice) => {
+                self.config.appearance.theme = theme_choice;
+                self.board_cache.invalidate_grid();
+                let _ = save_config(&self.config);
+                Task::none()
+            }
+
+            Message::UpdateStoneStyle(style_choice) => {
+                self.config.appearance.stone_style = style_choice;
+                self.board_cache.invalidate_stones();
+                let _ = save_config(&self.config);
+                Task::none()
+            }
+
+            Message::UpdateHeatmapOpacity(opacity) => {
+                self.config.appearance.heatmap_opacity = opacity;
+                let _ = save_config(&self.config);
+                Task::none()
+            }
+
+            Message::UpdateBotMoveDelay(delay) => {
+                self.config.system.bot_move_delay_ms = delay;
+                let _ = save_config(&self.config);
+                Task::none()
+            }
+
+            Message::ToggleCoordinates => {
+                self.config.appearance.show_coordinates = !self.config.appearance.show_coordinates;
+                self.board_data.show_coordinates = self.config.appearance.show_coordinates;
+                self.board_cache.invalidate_grid();
+                let _ = save_config(&self.config);
+                Task::none()
+            }
+
+            Message::ToggleShowScoreEstimation => {
+                self.config.appearance.show_score_estimation = !self.config.appearance.show_score_estimation;
+                let _ = save_config(&self.config);
+                Task::none()
+            }
+
+            Message::ToggleShowWinrateGauge => {
+                self.config.appearance.show_winrate_gauge = !self.config.appearance.show_winrate_gauge;
+                let _ = save_config(&self.config);
+                Task::none()
+            }
+
+            Message::ToggleRecordAnalysisInPlay => {
+                self.config.system.record_analysis_in_play = !self.config.system.record_analysis_in_play;
+                let _ = save_config(&self.config);
+                Task::none()
+            }
+
+            Message::ToggleRecordInternalScore => {
+                self.config.system.record_internal_score_if_no_ai = !self.config.system.record_internal_score_if_no_ai;
+                let _ = save_config(&self.config);
+                Task::none()
+            }
+
+            Message::ToggleDebugGtpLogging => {
+                self.config.system.debug_gtp_logging = !self.config.system.debug_gtp_logging;
+                self.engine_mgr.set_debug_logging(self.config.system.debug_gtp_logging);
+                let _ = save_config(&self.config);
+                let status = if self.config.system.debug_gtp_logging { "enabled" } else { "disabled" };
+                self.set_toast(format!("Verbose GTP Debug Logging {status}."));
+                Task::none()
+            }
+
+            Message::ChartEvent(event) => {
+                match event {
+                    go_chart_widget::ChartEvent::Clicked(move_num) => {
+                        let chart_data = go_chart_widget::ChartData::from_game_tree(self.game.tree());
+                        if let Some(pt) = chart_data.find_by_move(move_num) {
+                            if let Some(node_idx) = pt.node_id {
+                                return self.update(Message::NavigateTo(NodeId(node_idx)));
+                            }
+                        }
+                    }
+                    go_chart_widget::ChartEvent::Hovered(move_opt) => {
+                        self.edit_state.chart_hovered_move = move_opt;
+                    }
+                }
+                Task::none()
+            }
+
+            Message::SetChartMode(mode) => {
+                self.edit_state.chart_mode = mode;
+                self.edit_state.chart_cache.clear();
+                Task::none()
+            }
+
+            Message::ToggleShowChart => {
+                self.edit_state.show_chart = !self.edit_state.show_chart;
+                Task::none()
+            }
+
+            Message::SaveSettings => {
+                match save_config(&self.config) {
+                    Ok(_) => self.set_toast("Settings saved successfully!".to_string()),
+                    Err(e) => self.set_toast(format!("Error saving settings: {e}")),
+                }
+                Task::none()
+            }
+
+            Message::ToggleTerritoryDisplay => {
+                match self.mode {
+                    AppMode::Play => {
+                        self.play_state.show_territory = !self.play_state.show_territory;
+                    }
+                    AppMode::Edit => {
+                        self.edit_state.show_territory = !self.edit_state.show_territory;
+                    }
+                    AppMode::Config => {}
+                }
+                self.sync_board_presentation();
+                Task::none()
+            }
+
+            Message::EstimateScore => {
+                let engine_active_opt = self.config.active_engine_index.and_then(|idx| self.config.engines.get(idx));
+                if self.engine_mgr.is_any_running() {
+                    if let Some(profile) = engine_active_opt {
+                        self.edit_state.scoring_source = crate::views::play::ScoringSource::AiEngine(profile.name.clone());
+                    } else {
+                        self.edit_state.scoring_source = crate::views::play::ScoringSource::InternalEngine;
+                    }
+                } else {
+                    self.edit_state.scoring_source = crate::views::play::ScoringSource::InternalEngine;
+                }
+
+                let score = self.game.score_position(&[]);
+                self.edit_state.score_estimation = Some(score);
+                self.edit_state.show_territory = true;
+                self.sync_board_presentation();
+                self.set_toast("Score estimation updated.".to_string());
+                Task::none()
+            }
+
+            Message::ToggleDeadStone(point) => {
+                self.toggle_dead_stone(point)
+            }
+
+            Message::AcceptGameScore => {
+                match self.mode {
+                    AppMode::Play => {
+                        if let Some(ref score) = self.play_state.score_result.clone() {
+                            self.game.apply_score_to_sgf(&score);
+                            self.set_toast(format!("Score accepted & saved to SGF: {}", score.result_str));
+                        }
+                    }
+                    AppMode::Edit => {
+                        if let Some(ref score) = self.edit_state.score_estimation.clone() {
+                            self.game.apply_score_to_sgf(&score);
+                            self.set_toast(format!("Estimated score saved to SGF: {}", score.result_str));
+                        }
+                    }
+                    AppMode::Config => {}
+                }
+                self.sync_board_presentation();
+                Task::none()
+            }
+
+            Message::ResumeGameFromScore => {
+                self.play_state.scoring_phase = false;
+                self.play_state.dead_stones.clear();
+                self.sync_board_presentation();
+                self.set_toast("Resumed match.".to_string());
+                Task::none()
+            }
+
+            Message::TriggerManualScoring => {
+                self.enter_scoring_phase()
+            }
+
+            Message::DismissToast => {
+                self.toast_message = None;
+                Task::none()
+            }
+        }
+    }
+
+    /// Elm Architecture: View rendering.
+    pub fn view(&self) -> Element<'_, Message> {
+        let header = view_header(
+            self.mode,
+            &self.game,
+            &self.engine_mgr,
+            &self.config,
+            self.is_bot_match_running,
+            self.play_state.scoring_phase,
+        );
+
+        let board_theme = self.config.appearance.theme.to_board_theme();
+        let stone_style = self.config.appearance.stone_style.to_render_style();
+
+        let main_view: Element<Message> = match self.mode {
+            AppMode::Play => view_play(
+                &self.game,
+                &self.board_data,
+                &self.board_cache,
+                board_theme,
+                stone_style,
+                &self.engine_mgr,
+                &self.config,
+                &self.play_state,
+            ),
+            AppMode::Edit => view_edit(
+                &self.game,
+                &self.board_data,
+                &self.board_cache,
+                board_theme,
+                stone_style,
+                &self.engine_mgr,
+                &self.config,
+                &self.edit_state,
+            ),
+            AppMode::Config => view_config(&self.config, &self.config_state),
+        };
+
+        let mut app_col = column![header, main_view].spacing(0);
+
+        // Toast message banner at bottom if present
+        if let Some(ref toast) = self.toast_message {
+            let toast_bar = container(
+                row![
+                    text(toast).size(13).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+                ]
+                .padding([6, 16]),
+            )
+            .style(card_container);
+            app_col = app_col.push(toast_bar);
+        }
+
+        container(app_col)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(dark_window_container)
+            .into()
+    }
+
+    fn handle_board_click(&mut self, point: Point) -> Task<Message> {
+        match self.mode {
+            AppMode::Play => {
+                if self.play_state.scoring_phase {
+                    return self.toggle_dead_stone(point);
+                }
+
+                let current_turn = self.game.current_turn();
+                let player_info = self.game.player_info(current_turn);
+
+                // If currently controlled by Engine, ignore human board click
+                if matches!(player_info.controller, PlayerController::Engine(_)) && self.is_bot_match_running {
+                    return Task::none();
+                }
+
+                match self.game.play_at(point) {
+                    Ok(_) => {
+                        self.board_cache.invalidate_stones();
+                        self.sync_board_presentation();
+                        if let Some(gtp_vertex) = widget_to_gtp(point, self.game.board_size()) {
+                            self.forward_move_to_engines(None, current_turn, gtp_vertex);
+                        }
+                        self.trigger_ai_analysis_if_active();
+                        self.trigger_next_bot_move_if_needed()
+                    }
+                    Err(err) => {
+                        self.set_toast(format!("Invalid move: {err}"));
+                        Task::none()
+                    }
+                }
+            }
+            AppMode::Edit => {
+                match self.edit_state.active_tool {
+                    EditTool::PlayStone => {
+                        let _ = self.game.play_at(point);
+                    }
+                    EditTool::SetupBlack => {
+                        self.game.apply_setup_stone(point, StoneColor::Black);
+                    }
+                    EditTool::SetupWhite => {
+                        self.game.apply_setup_stone(point, StoneColor::White);
+                    }
+                    EditTool::Triangle => {
+                        self.game.apply_marker(point, Marker::Triangle);
+                    }
+                    EditTool::Circle => {
+                        self.game.apply_marker(point, Marker::Circle);
+                    }
+                    EditTool::Square => {
+                        self.game.apply_marker(point, Marker::Square);
+                    }
+                    EditTool::Cross => {
+                        self.game.apply_marker(point, Marker::Cross);
+                    }
+                    EditTool::LetterLabel => {
+                        let label = self.edit_state.next_letter.to_string();
+                        self.game.apply_marker(point, Marker::Text(label));
+                        if self.edit_state.next_letter < 'Z' {
+                            self.edit_state.next_letter = (self.edit_state.next_letter as u8 + 1) as char;
+                        } else {
+                            self.edit_state.next_letter = 'A';
+                        }
+                    }
+                    EditTool::NumberLabel => {
+                        let label = self.edit_state.next_number.to_string();
+                        self.game.apply_marker(point, Marker::Text(label));
+                        self.edit_state.next_number += 1;
+                    }
+                    EditTool::Eraser => {
+                        self.game.erase_at(point);
+                    }
+                }
+                self.board_cache.invalidate_stones();
+                self.sync_board_presentation();
+                for slot in self.engine_mgr.active_slots() {
+                    self.sync_engine_slot_with_game(slot);
+                }
+                self.trigger_ai_analysis_if_active();
+                Task::none()
+            }
+            AppMode::Config => Task::none(),
+        }
+    }
+
+    fn start_required_engines_for_players(&mut self) {
+        let b_ctrl = self.game.player_black.controller.clone();
+        let w_ctrl = self.game.player_white.controller.clone();
+
+        match (b_ctrl, w_ctrl) {
+            (PlayerController::Engine(b_idx), PlayerController::Engine(w_idx)) => {
+                if let Some(b_profile) = self.config.engines.get(b_idx).cloned() {
+                    let _ = self.engine_mgr.start_slot(EngineSlot::Black, b_idx, &b_profile);
+                    self.sync_engine_slot_with_game(EngineSlot::Black);
+                }
+                if let Some(w_profile) = self.config.engines.get(w_idx).cloned() {
+                    let _ = self.engine_mgr.start_slot(EngineSlot::White, w_idx, &w_profile);
+                    self.sync_engine_slot_with_game(EngineSlot::White);
+                }
+            }
+            (PlayerController::Engine(idx), PlayerController::Human) => {
+                if let Some(profile) = self.config.engines.get(idx).cloned() {
+                    let _ = self.engine_mgr.start_slot(EngineSlot::Black, idx, &profile);
+                    self.sync_engine_slot_with_game(EngineSlot::Black);
+                }
+            }
+            (PlayerController::Human, PlayerController::Engine(idx)) => {
+                if let Some(profile) = self.config.engines.get(idx).cloned() {
+                    let _ = self.engine_mgr.start_slot(EngineSlot::White, idx, &profile);
+                    self.sync_engine_slot_with_game(EngineSlot::White);
+                }
+            }
+            (PlayerController::Human, PlayerController::Human) => {
+                let idx = self.config.active_engine_index.unwrap_or(0);
+                if let Some(profile) = self.config.engines.get(idx).cloned() {
+                    let _ = self.engine_mgr.start(idx, &profile);
+                    self.sync_engine_slot_with_game(EngineSlot::General);
+                }
+            }
+        }
+    }
+
+    fn sync_engine_slot_with_game(&mut self, slot: EngineSlot) {
+        let board_size = self.game.board_size();
+        let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::BoardSize(board_size as u8));
+        let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::ClearBoard);
+        let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Komi(self.game.komi()));
+
+        // Collect path from root to current node in GameTree
+        let mut path = Vec::new();
+        let mut curr = Some(self.game.tree().current);
+        while let Some(node_id) = curr {
+            path.push(node_id);
+            curr = self.game.tree().nodes[node_id.0].parent;
+        }
+        path.reverse();
+
+        for node_id in path {
+            let node = &self.game.tree().nodes[node_id.0];
+
+            // 1. Black Setup stones (AB)
+            if let Some(prop) = node.get_property(&PropertyKey::AB) {
+                for sgf_pt in prop.as_list() {
+                    if let Ok(core_pt) = CorePoint::from_sgf(sgf_pt) {
+                        let widget_pt = core_to_widget(core_pt);
+                        if let Some(vertex) = widget_to_gtp(widget_pt, board_size) {
+                            let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::Black, vertex));
+                        }
+                    }
+                }
+            }
+
+            // 2. White Setup stones (AW)
+            if let Some(prop) = node.get_property(&PropertyKey::AW) {
+                for sgf_pt in prop.as_list() {
+                    if let Ok(core_pt) = CorePoint::from_sgf(sgf_pt) {
+                        let widget_pt = core_to_widget(core_pt);
+                        if let Some(vertex) = widget_to_gtp(widget_pt, board_size) {
+                            let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::White, vertex));
+                        }
+                    }
+                }
+            }
+
+            // 3. Black move (B)
+            if let Some(mv_str) = node.get_property_str(&PropertyKey::B) {
+                if mv_str.is_empty() || mv_str == "tt" && board_size <= 19 {
+                    let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::Black, libgo_gtp::Vertex::Pass));
+                } else if let Ok(core_pt) = CorePoint::from_sgf(mv_str) {
+                    let widget_pt = core_to_widget(core_pt);
+                    if let Some(vertex) = widget_to_gtp(widget_pt, board_size) {
+                        let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::Black, vertex));
+                    }
+                }
+            }
+
+            // 4. White move (W)
+            if let Some(mv_str) = node.get_property_str(&PropertyKey::W) {
+                if mv_str.is_empty() || mv_str == "tt" && board_size <= 19 {
+                    let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::White, libgo_gtp::Vertex::Pass));
+                } else if let Ok(core_pt) = CorePoint::from_sgf(mv_str) {
+                    let widget_pt = core_to_widget(core_pt);
+                    if let Some(vertex) = widget_to_gtp(widget_pt, board_size) {
+                        let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::White, vertex));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Forwards a move to all running engine slots except the source engine that generated it.
+    fn forward_move_to_engines(&mut self, source_slot: Option<EngineSlot>, color: StoneColor, vertex: libgo_gtp::Vertex) {
+        let gtp_color = stone_color_to_gtp(color);
+        let active_slots = self.engine_mgr.active_slots();
+        for slot in active_slots {
+            if Some(slot) != source_slot {
+                let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(gtp_color, vertex.clone()));
+            }
+        }
+    }
+
+    fn trigger_next_bot_move_if_needed(&mut self) -> Task<Message> {
+        let turn = self.game.current_turn();
+        let player_info = self.game.player_info(turn);
+
+        if let PlayerController::Engine(_) = player_info.controller {
+            if self.is_bot_match_running || self.engine_mgr.is_any_running() {
+                return Task::done(Message::TriggerBotMove(turn));
+            }
+        }
+        Task::none()
+    }
+
+    fn enter_scoring_phase(&mut self) -> Task<Message> {
+        self.play_state.scoring_phase = true;
+        self.play_state.dead_stones.clear();
+        self.play_state.show_territory = true;
+        self.is_bot_match_running = false;
+        self.recalculate_score();
+        self.set_toast("Match finished by consecutive passes: Entering Scoring Phase.".to_string());
+        Task::none()
+    }
+
+    fn recalculate_score(&mut self) {
+        let engine_active_opt = self.config.active_engine_index.and_then(|idx| self.config.engines.get(idx));
+        if self.engine_mgr.is_any_running() {
+            if let Some(profile) = engine_active_opt {
+                self.play_state.scoring_source = crate::views::play::ScoringSource::AiEngine(profile.name.clone());
+            } else {
+                self.play_state.scoring_source = crate::views::play::ScoringSource::InternalEngine;
+            }
+        } else {
+            self.play_state.scoring_source = crate::views::play::ScoringSource::InternalEngine;
+        }
+
+        let score = self.game.score_position(&self.play_state.dead_stones);
+        self.play_state.score_result = Some(score);
+        self.board_cache.invalidate_stones();
+        self.sync_board_presentation();
+    }
+
+    fn toggle_dead_stone(&mut self, point: Point) -> Task<Message> {
+        if self.board_data.stone_at(point).is_some() {
+            let group = self.game.get_connected_group(point);
+            let already_dead = self.play_state.dead_stones.contains(&point);
+            if already_dead {
+                self.play_state.dead_stones.retain(|p| !group.contains(p));
+            } else {
+                for gp in group {
+                    if !self.play_state.dead_stones.contains(&gp) {
+                        self.play_state.dead_stones.push(gp);
+                    }
+                }
+            }
+            self.recalculate_score();
+        }
+        Task::none()
+    }
+
+    fn sync_board_presentation(&mut self) {
+        let mut new_data = self.game.to_board_data();
+        new_data.show_coordinates = self.config.appearance.show_coordinates;
+        new_data.shapes = self.board_data.shapes.clone();
+
+        if !self.engine_mgr.is_continuous_analyzing() {
+            self.board_data.heatmap.clear();
+            self.latest_analysis = None;
+            new_data.heatmap.clear();
+        } else {
+            new_data.heatmap = self.board_data.heatmap.clone();
+        }
+
+        match self.mode {
+            AppMode::Play => {
+                if self.play_state.scoring_phase {
+                    // Mark dead stones with Cross marker
+                    for &dead_pt in &self.play_state.dead_stones {
+                        new_data.markers.push((dead_pt, Marker::Cross));
+                    }
+                    if self.play_state.show_territory {
+                        if let Some(ref score) = self.play_state.score_result {
+                            for pt in &score.black_territory_points {
+                                new_data.markers.push((*pt, Marker::Territory(StoneColor::Black)));
+                            }
+                            for pt in &score.white_territory_points {
+                                new_data.markers.push((*pt, Marker::Territory(StoneColor::White)));
+                            }
+                        }
+                    }
+                } else {
+                    // Hide scoring territory markers during active gameplay unless ownership heatmap is on
+                    new_data.markers.retain(|(_, m)| !matches!(m, Marker::Territory(_)));
+                    if self.play_state.show_ownership_heatmap && self.engine_mgr.is_continuous_analyzing() {
+                        if let Some(ref analysis) = self.latest_analysis {
+                            if let Some(ownership) = analysis.ownership() {
+                                let sz = self.game.board_size() as usize;
+                                for y in 0..sz {
+                                    for x in 0..sz {
+                                        let idx = y * sz + x;
+                                        if let Some(&val) = ownership.get(idx) {
+                                            let pt = Point::new(x as u8, (sz - 1 - y) as u8);
+                                            if new_data.stone_at(pt).is_none() {
+                                                if val > 0.15 {
+                                                    new_data.markers.push((pt, Marker::Territory(StoneColor::Black)));
+                                                } else if val < -0.15 {
+                                                    new_data.markers.push((pt, Marker::Territory(StoneColor::White)));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            AppMode::Edit => {
+                if self.edit_state.show_territory {
+                    if let Some(ref score) = self.edit_state.score_estimation {
+                        for pt in &score.black_territory_points {
+                            new_data.markers.push((*pt, Marker::Territory(StoneColor::Black)));
+                        }
+                        for pt in &score.white_territory_points {
+                            new_data.markers.push((*pt, Marker::Territory(StoneColor::White)));
+                        }
+                    }
+                } else {
+                    new_data.markers.retain(|(_, m)| !matches!(m, Marker::Territory(_)));
+                    if self.edit_state.show_ownership_heatmap && self.engine_mgr.is_continuous_analyzing() {
+                        if let Some(ref analysis) = self.latest_analysis {
+                            if let Some(ownership) = analysis.ownership() {
+                                let sz = self.game.board_size() as usize;
+                                for y in 0..sz {
+                                    for x in 0..sz {
+                                        let idx = y * sz + x;
+                                        if let Some(&val) = ownership.get(idx) {
+                                            let pt = Point::new(x as u8, (sz - 1 - y) as u8);
+                                            if new_data.stone_at(pt).is_none() {
+                                                if val > 0.15 {
+                                                    new_data.markers.push((pt, Marker::Territory(StoneColor::Black)));
+                                                } else if val < -0.15 {
+                                                    new_data.markers.push((pt, Marker::Territory(StoneColor::White)));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            AppMode::Config => {}
+        }
+
+        self.board_data = new_data;
+        self.update_hover_preview();
+        if self.mode == AppMode::Play {
+            self.record_move_evaluation_if_needed();
+        }
+        self.update_live_evaluation();
+        self.edit_state.chart_data = go_chart_widget::ChartData::from_game_tree(self.game.tree());
+        self.edit_state.chart_cache.clear();
+    }
+
+    fn record_move_evaluation_if_needed(&mut self) {
+        if !self.config.system.record_analysis_in_play {
+            return;
+        }
+
+        let cur_node = self.game.tree().current();
+        if cur_node.id == self.game.tree().root {
+            return;
+        }
+
+        // Only evaluate internal score fallback if no AI engine evaluation has already been written
+        if cur_node.get_property(&PropertyKey::Winrate).is_none()
+            && self.config.system.record_internal_score_if_no_ai
+        {
+            let score = self.game.score_position(&[]);
+            let net_lead = score.black_total - score.white_total;
+            let est_winrate = (1.0 / (1.0 + (-0.15 * net_lead).exp()) * 100.0).clamp(1.0, 99.0);
+
+            let cur_node_mut = self.game.tree_mut().current_mut();
+            cur_node_mut.set_property(PropertyKey::Winrate, PropertyValue::Single(format!("{est_winrate:.1}")));
+            cur_node_mut.set_property(PropertyKey::ScoreLead, PropertyValue::Single(format!("{net_lead:+.1}")));
+            cur_node_mut.set_property(PropertyKey::Custom("AI_ENGINE".to_string()), PropertyValue::Single("Internal Engine".to_string()));
+            self.edit_state.chart_cache.clear();
+        }
+    }
+
+    fn update_live_evaluation(&mut self) {
+        let cur_node = self.game.tree().current();
+        let komi = self.game.komi();
+        self.play_state.live_komi = komi;
+
+        // 1. Check if AI engine analysis exists on current node
+        let ai_winrate = cur_node
+            .get_property_str(&PropertyKey::Winrate)
+            .and_then(|w| w.parse::<f32>().ok());
+        let ai_score_lead = cur_node
+            .get_property_str(&PropertyKey::ScoreLead)
+            .and_then(|s| s.parse::<f32>().ok());
+
+        if let Some(wr) = ai_winrate {
+            let wr_ratio = if wr > 1.0 { wr / 100.0 } else { wr };
+            self.play_state.live_winrate_black = Some(wr_ratio.clamp(0.0, 1.0));
+            self.play_state.is_winrate_estimated = false;
+
+            if let Some(lead) = ai_score_lead {
+                self.play_state.live_net_lead = lead;
+                self.play_state.live_raw_diff = lead + komi;
+            } else {
+                let score = self.game.score_position(&[]);
+                self.play_state.live_raw_diff = (score.black_territory + score.black_prisoners) as f32
+                    - (score.white_territory + score.white_prisoners) as f32;
+                self.play_state.live_net_lead = self.play_state.live_raw_diff - komi;
+            }
+
+            let engine_name = cur_node
+                .get_property_str(&PropertyKey::Custom("AI_ENGINE".to_string()))
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| {
+                    self.config
+                        .active_engine_index
+                        .and_then(|idx| self.config.engines.get(idx))
+                        .map(|p| p.name.clone())
+                        .unwrap_or_else(|| "KataGo".to_string())
+                });
+            self.play_state.live_score_source = crate::views::play::ScoringSource::AiEngine(engine_name);
+        } else {
+            // 2. Fallback to internal scoring evaluation
+            let score = self.game.score_position(&[]);
+            let raw_diff = (score.black_territory + score.black_prisoners) as f32
+                - (score.white_territory + score.white_prisoners) as f32;
+            let net_lead = score.black_total - score.white_total;
+
+            self.play_state.live_raw_diff = raw_diff;
+            self.play_state.live_net_lead = net_lead;
+            // Logistic winrate estimation: W = 1 / (1 + e^(-0.15 * net_lead))
+            let est_winrate = 1.0 / (1.0 + (-0.15 * net_lead).exp());
+            self.play_state.live_winrate_black = Some(est_winrate.clamp(0.01, 0.99));
+            self.play_state.is_winrate_estimated = true;
+            self.play_state.live_score_source = crate::views::play::ScoringSource::InternalEngine;
+        }
+    }
+
+    fn update_hover_preview(&mut self) {
+        let show_pv = match self.mode {
+            AppMode::Play => self.play_state.show_pv_preview,
+            AppMode::Edit => self.edit_state.show_pv_preview,
+            AppMode::Config => false,
+        };
+
+        // Reset temporary PV markers from previous hover
+        self.board_data.markers.retain(|(_, m)| !matches!(m, Marker::Text(_) | Marker::CustomDot { .. }));
+
+        if let Some(point) = self.hover_point {
+            // Check if hovered point is a candidate move with PV sequence
+            if show_pv && let Some(ref analysis) = self.latest_analysis {
+                let board_size = self.game.board_size();
+                for m in &analysis.moves {
+                    if let Some(cand_pt) = gtp_to_widget(&m.move_vertex, board_size) {
+                        if cand_pt == point && !m.pv.is_empty() {
+                            self.board_data.ghost_stone = Some((point, self.game.current_turn()));
+                            for (step_idx, pv_vertex) in m.pv.iter().skip(1).take(8).enumerate() {
+                                if let Some(pv_pt) = gtp_to_widget(pv_vertex, board_size) {
+                                    let step_num = (step_idx + 2).to_string();
+                                    self.board_data.markers.push((pv_pt, Marker::Text(step_num)));
+                                }
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+
+            match self.mode {
+                AppMode::Play => {
+                    if self.board_data.stone_at(point).is_none() {
+                        self.board_data.ghost_stone = Some((point, self.game.current_turn()));
+                    } else {
+                        self.board_data.ghost_stone = None;
+                    }
+                }
+                AppMode::Edit => match self.edit_state.active_tool {
+                    EditTool::PlayStone => {
+                        if self.board_data.stone_at(point).is_none() {
+                            self.board_data.ghost_stone = Some((point, self.game.current_turn()));
+                        } else {
+                            self.board_data.ghost_stone = None;
+                        }
+                    }
+                    EditTool::SetupBlack => {
+                        self.board_data.ghost_stone = Some((point, StoneColor::Black));
+                    }
+                    EditTool::SetupWhite => {
+                        self.board_data.ghost_stone = Some((point, StoneColor::White));
+                    }
+                    _ => {
+                        self.board_data.ghost_stone = None;
+                    }
+                },
+                AppMode::Config => {
+                    self.board_data.ghost_stone = None;
+                }
+            }
+        } else {
+            self.board_data.ghost_stone = None;
+        }
+    }
+
+    fn trigger_ai_analysis_if_active(&mut self) {
+        if self.engine_mgr.is_continuous_analyzing() && self.engine_mgr.is_slot_running(EngineSlot::General) {
+            let color_str = if self.game.current_turn() == StoneColor::Black { "B" } else { "W" };
+            let _ = self.engine_mgr.send_slot_raw(
+                EngineSlot::General,
+                &format!("kata-analyze {color_str} 20 ownership true"),
+            );
+        }
+    }
+
+    fn handle_ai_analysis(&mut self, info: libgo_gtp::AnalysisInfo) {
+        if !self.engine_mgr.is_continuous_analyzing() {
+            self.board_data.heatmap.clear();
+            self.latest_analysis = None;
+            return;
+        }
+
+        self.latest_analysis = Some(info.clone());
+        let board_size = self.game.board_size();
+        let max_visits = info.moves.iter().map(|m| m.visits).max().unwrap_or(1) as f32;
+
+        let show_candidates = match self.mode {
+            AppMode::Play => self.play_state.show_candidate_moves,
+            AppMode::Edit => self.edit_state.show_candidate_moves,
+            AppMode::Config => false,
+        };
+
+        let mut heatmap = Vec::new();
+        if show_candidates {
+            for m in &info.moves {
+                if let Some(widget_pt) = gtp_to_widget(&m.move_vertex, board_size) {
+                    let ratio = if max_visits > 0.0 {
+                        (m.visits as f32 / max_visits).clamp(0.0, 1.0)
+                    } else {
+                        0.5
+                    };
+                    let mut pt = HeatmapPoint::new(m.winrate as f32, m.visits as u32, ratio);
+                    if let Some(lead) = m.score_lead {
+                        pt = pt.with_score_lead(lead as f32);
+                    }
+                    heatmap.push((widget_pt, pt));
+                }
+            }
+        }
+
+        self.board_data.heatmap = heatmap;
+
+        let show_ownership = match self.mode {
+            AppMode::Play => self.play_state.show_ownership_heatmap,
+            AppMode::Edit => self.edit_state.show_ownership_heatmap,
+            AppMode::Config => false,
+        };
+
+        if show_ownership {
+            self.board_data.markers.retain(|(_, m)| !matches!(m, Marker::Territory(_)));
+            if let Some(ownership) = info.ownership() {
+                let sz = board_size as usize;
+                for y in 0..sz {
+                    for x in 0..sz {
+                        let idx = y * sz + x;
+                        if let Some(&val) = ownership.get(idx) {
+                            let pt = Point::new(x as u8, (sz - 1 - y) as u8);
+                            if self.board_data.stone_at(pt).is_none() {
+                                if val > 0.15 {
+                                    self.board_data.markers.push((pt, Marker::Territory(StoneColor::Black)));
+                                } else if val < -0.15 {
+                                    self.board_data.markers.push((pt, Marker::Territory(StoneColor::White)));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Update current node properties if best move exists
+        if let Some(best) = info.best_move() {
+            let winrate_pct = format!("{:.1}", best.winrate * 100.0);
+            let visits_str = best.visits.to_string();
+            let cur_node = self.game.tree_mut().current_mut();
+            cur_node.set_property(PropertyKey::Winrate, PropertyValue::Single(winrate_pct));
+            cur_node.set_property(PropertyKey::Visits, PropertyValue::Single(visits_str));
+            if let Some(lead) = best.score_lead {
+                cur_node.set_property(PropertyKey::ScoreLead, PropertyValue::Single(format!("{lead:+.1}")));
+            }
+            let engine_name = self
+                .config
+                .active_engine_index
+                .and_then(|idx| self.config.engines.get(idx))
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| "KataGo".to_string());
+            cur_node.set_property(PropertyKey::Custom("AI_ENGINE".to_string()), PropertyValue::Single(engine_name));
+            self.edit_state.chart_data = go_chart_widget::ChartData::from_active_branch(self.game.tree());
+            self.edit_state.chart_cache.clear();
+            self.update_live_evaluation();
+        }
+    }
+
+    fn set_toast(&mut self, msg: String) {
+        self.toast_message = Some(msg);
+    }
+}
+
+fn stone_color_to_gtp(color: StoneColor) -> libgo_gtp::Color {
+    match color {
+        StoneColor::Black => libgo_gtp::Color::Black,
+        StoneColor::White => libgo_gtp::Color::White,
+    }
+}

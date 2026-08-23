@@ -1,0 +1,15 @@
+[package]
+name = "libgo-engine"
+version = "0.1.0"
+edition = "2024"
+description = "Safe process controller, threading, and I/O buffer management for Go AI engines (KataGo, Leela Zero, GNU Go)"
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+thiserror = "2.0"
+libgo-gtp = { path = "../libgo-gtp", optional = true }
+
+[features]
+default = ["gtp"]
+gtp = ["dep:libgo-gtp"]

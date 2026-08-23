@@ -1,0 +1,16 @@
+[package]
+name = "libgo-gtp"
+version = "0.1.0"
+edition = "2024"
+description = "A pure, zero-IO, standalone, type-safe Go Text Protocol (GTP v2 and KataGo/LZ analysis) parser and serializer in Rust"
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+nom = "7.1"
+thiserror = "2.0"
+libgo-core = { path = "../libgo-core", optional = true }
+
+[features]
+default = []
+interop = ["dep:libgo-core"]
