@@ -223,6 +223,27 @@ Example default configuration:
 
 ---
 
+## 📊 Codebase Statistics (Lines of Code)
+
+For curious developers and AI research enthusiasts, here is the exact breakdown of Lines of Code (LoC) across all workspace crates:
+
+| Crate | Primary Role | Source (`src/`)* | Integration Tests (`tests/`)* | **Total (Net SLOC)** | Total (Gross LOC)** |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **`libgo-core`** | Go Rules, Bitboards, Zobrist, SGF & GameTree | 2,597 lines | 81 lines | **2,678 lines** | 3,303 lines |
+| **`libgo-gtp`** | Nom GTP v2 & KataGo analysis parser/serializer | 1,426 lines | 389 lines | **1,815 lines** | 2,154 lines |
+| **`libgo-engine`** | Thread-safe engine supervisor & I/O buffers | 688 lines | 195 lines | **883 lines** | 1,172 lines |
+| **`go-board-widget`** | 2D hardware-accelerated Iced board widget & layers | 1,417 lines | 161 lines | **1,578 lines** | 1,992 lines |
+| **`go-chart-widget`** | Evaluation chart widget (Winrate / Score Lead) | 1,053 lines | 130 lines | **1,183 lines** | 1,592 lines |
+| **`go-gui`** | Flagship desktop client (Play, Edit, AI, Tree) | 6,021 lines | — | **6,021 lines** | 7,063 lines |
+| **TOTAL** | | **13,202 lines** | **956 lines** | **14,158 lines** | **17,276 lines** |
+
+> **Notes:**
+> - `*` **Net Source Lines of Code (SLOC):** Executable Rust code lines excluding blank lines and pure comment lines.
+> - `**` **Gross Lines of Code (LOC):** Total file length including in-depth rustdoc documentation comments and structural spacing.
+> - Embedded unit tests (`#[cfg(test)]` modules) are contained directly within the `src/` source files, while the `tests/` column tracks external integration and end-to-end test suites.
+
+---
+
 ## 📄 License
 
 This project is licensed under the **MIT License** (or Apache-2.0 at your option). See [LICENSE](LICENSE) for details.
