@@ -40,10 +40,10 @@ Many AI-generated repositories are simple, fragile prototypes. `go-kit` is delib
 
 | Crate | Purpose & Highlights |
 | :--- | :--- |
-| [**`go-gui`**](./go-gui) | The flagship desktop application built with [Iced](https://iced.rs) (Elm Architecture). Features Play Mode, Edit/Review Mode, GameTree explorer, SGF editor, and live KataGo AI analysis. |
+| [**`go-gui`**](./go-gui) | The flagship desktop application built with [Iced](https://iced.rs) (Elm Architecture). Features Play Mode, Edit/Review Mode, GameTree explorer, SGF editor, reactive player clocks, and live KataGo AI analysis. |
 | [**`go-board-widget`**](./go-board-widget) | High-performance, 2-tier cached 2D Iced Canvas Go board widget with 6 visual layers (Realistic 3D / Flat stones, wood themes, candidate move badges, ghost stones, freehand annotations). |
 | [**`go-chart-widget`**](./go-chart-widget) | Interactive live winrate & score lead evaluation graph widget with hover tooltips and direct game tree branch navigation. |
-| [**`libgo-core`**](./libgo-core) | Core game domain logic: Bitboard board representation, Zobrist hashing, Japanese/Chinese/Tromp-Taylor rules, Arena-allocated GameTree AST, and RFC-compliant SGF parser/serializer. |
+| [**`libgo-core`**](./libgo-core) | Core game domain logic: Bitboard representation, Zobrist hashing, Japanese/Chinese/Tromp-Taylor rules, Fischer/Byo-Yomi/Canadian TimeControl state machines, Arena GameTree AST, and SGF parser/serializer. |
 | [**`libgo-gtp`**](./libgo-gtp) | Strongly-typed, RFC-compliant Go Text Protocol (GTP v2) parser and serializer written with [Nom](https://github.com/rust-bakery/nom), featuring real-time KataGo/Leela Zero live analysis streaming extensions. |
 | [**`libgo-engine`**](./libgo-engine) | Safe, cross-platform subprocess lifecycle manager for GTP engines, async multi-threaded non-blocking I/O pipes, real-time diagnostics logging, and graceful shutdown. |
 
@@ -97,7 +97,19 @@ Many AI-generated repositories are simple, fragile prototypes. `go-kit` is delib
 
 ---
 
-### 4. 🎨 Themes & Custom Visual Styles
+### 4. ⏱️ Time Controls & Player Clocks
+- **Supported Timing Systems:**
+  - **Sudden Death:** Fixed main time countdown.
+  - **Fischer (Bonus):** Main time plus bonus increment seconds added after each move.
+  - **Japanese Byo-Yomi:** Main time followed by overtime periods (countdown resets on move).
+  - **Canadian Overtime:** Main time followed by a stone quota within fixed period durations.
+- **SGF & GTP Interoperability:** Full SGF persistence with root `TM` and `OT` properties, move-by-move `BL`/`WL` and `OB`/`OW` timestamps, and GTP `time_settings` / `time_left` engine synchronization.
+- **Header HUD Clocks:** Reactive 100ms timer with active turn indicators, urgent/byo-yomi warning badges, and quick pause/resume controls.
+- **Match-Level Editing:** Edit time controls per game in Edit Mode (Game Info) or configure default templates in Settings.
+
+---
+
+### 5. 🎨 Themes & Custom Visual Styles
 - **Board Wood Themes:** Classic Kaya, Light Shin-Kaya, Dark Slate, and Minimalist Flat Light.
 - **Stone Styling:** Realistic 3D radial lighting with soft drop shadows or Modern Flat vector styling.
 - **Coordinates & HUD:** Optional GTP coordinate labels (A–T, 1–N), live winrate gauge, and territory overlay toggles.
@@ -115,7 +127,7 @@ Many AI-generated repositories are simple, fragile prototypes. `go-kit` is delib
 
 ---
 
-### 5. 🛠️ Engine Management & Diagnostics
+### 6. 🛠️ Engine Management & Diagnostics
 - Profile manager for external Go engines (executable path, CLI arguments, working directory, timeout limits).
 - Built-in GTP connection tester with instant status reporting.
 - Interactive Engine Console with raw GTP communication logging and slot routing (`GEN`, `BLK`, `WHT`).
