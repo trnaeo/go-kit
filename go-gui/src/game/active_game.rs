@@ -1231,5 +1231,61 @@ mod tests {
             Some("W+T")
         );
     }
+
+    #[test]
+    fn test_edit_mode_time_control_sgf_sync() {
+        use crate::views::edit::EditState;
+
+        let mut game = ActiveGame::new(19, RuleSet::default(), 6.5);
+        let mut edit_state = EditState::default();
+
+        // 1. Initially game has no time control
+        edit_state.sync_with_game(&game);
+        assert_eq!(edit_state.time_control_mode, "none");
+
+        // 2. User changes to Japanese Byo-Yomi (25 min + 5x30s) in EDIT mode
+        edit_state.time_control_mode = "japanese".to_string();
+        edit_state.main_time_minutes = 25;
+        edit_state.byoyomi_periods = 5;
+        edit_state.byoyomi_period_seconds = 30;
+
+        let tc = edit_state.to_time_control();
+        game.set_time_control(tc);
+
+        // 3. Verify ActiveGame updated
+        assert_eq!(
+            game.time_control(),
+            TimeControl::Japanese {
+                main_time: 1500,
+                periods: 5,
+                period_time: 30,
+            }
+        );
+        assert_eq!(game.clock_black().formatted_time(), "25:00");
+
+        // 4. Verify SGF serialization has TM and OT
+        let sgf = game.to_sgf();
+        assert!(sgf.contains("TM[1500]"));
+        assert!(sgf.contains("OT[5x30 byo-yomi]"));
+
+        // 5. Load SGF from string into a fresh ActiveGame
+        let loaded = ActiveGame::from_sgf(&sgf).expect("Valid SGF");
+        assert_eq!(
+            loaded.time_control(),
+            TimeControl::Japanese {
+                main_time: 1500,
+                periods: 5,
+                period_time: 30,
+            }
+        );
+
+        // 6. Sync another EditState with loaded game
+        let mut loaded_edit_state = EditState::default();
+        loaded_edit_state.sync_with_game(&loaded);
+        assert_eq!(loaded_edit_state.time_control_mode, "japanese");
+        assert_eq!(loaded_edit_state.main_time_minutes, 25);
+        assert_eq!(loaded_edit_state.byoyomi_periods, 5);
+        assert_eq!(loaded_edit_state.byoyomi_period_seconds, 30);
+    }
 }
 

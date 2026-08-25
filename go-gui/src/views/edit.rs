@@ -41,6 +41,14 @@ pub struct EditState {
     pub score_estimation: Option<ScoreSummary>,
     pub show_territory: bool,
     pub scoring_source: ScoringSource,
+    // Time Control fields (TM / OT)
+    pub time_control_mode: String,
+    pub main_time_minutes: u32,
+    pub fischer_increment_seconds: u32,
+    pub byoyomi_periods: u32,
+    pub byoyomi_period_seconds: u32,
+    pub canadian_stones: u32,
+    pub canadian_period_seconds: u32,
     // Evaluation Chart in footer
     pub chart_data: ChartData,
     pub chart_cache: ChartCache,
@@ -77,6 +85,13 @@ impl Default for EditState {
             score_estimation: None,
             show_territory: true,
             scoring_source: ScoringSource::InternalEngine,
+            time_control_mode: "none".to_string(),
+            main_time_minutes: 20,
+            fischer_increment_seconds: 5,
+            byoyomi_periods: 3,
+            byoyomi_period_seconds: 30,
+            canadian_stones: 25,
+            canadian_period_seconds: 600,
             chart_data: ChartData::empty(),
             chart_cache: ChartCache::new(),
             chart_mode: ChartMode::Winrate,
@@ -107,8 +122,59 @@ impl EditState {
         self.player_white_rank = game.player_white.rank.clone();
         self.player_white_controller = game.player_white.controller.clone();
         self.comment_input = game.current_comment();
+
+        match game.time_control() {
+            libgo_core::TimeControl::None => {
+                self.time_control_mode = "none".to_string();
+            }
+            libgo_core::TimeControl::SuddenDeath { main_time } => {
+                self.time_control_mode = "sudden_death".to_string();
+                self.main_time_minutes = (main_time / 60).max(1);
+            }
+            libgo_core::TimeControl::Fischer { main_time, increment } => {
+                self.time_control_mode = "fischer".to_string();
+                self.main_time_minutes = (main_time / 60).max(1);
+                self.fischer_increment_seconds = increment;
+            }
+            libgo_core::TimeControl::Japanese { main_time, periods, period_time } => {
+                self.time_control_mode = "japanese".to_string();
+                self.main_time_minutes = (main_time / 60).max(1);
+                self.byoyomi_periods = periods;
+                self.byoyomi_period_seconds = period_time;
+            }
+            libgo_core::TimeControl::Canadian { main_time, stones, period_time } => {
+                self.time_control_mode = "canadian".to_string();
+                self.main_time_minutes = (main_time / 60).max(1);
+                self.canadian_stones = stones;
+                self.canadian_period_seconds = period_time;
+            }
+        }
+
         self.chart_data = ChartData::from_game_tree(game.tree());
         self.chart_cache.clear();
+    }
+
+    /// Converts current EditState time fields into a libgo_core TimeControl instance.
+    pub fn to_time_control(&self) -> libgo_core::TimeControl {
+        let main_secs = self.main_time_minutes.max(1) * 60;
+        match self.time_control_mode.as_str() {
+            "sudden_death" => libgo_core::TimeControl::SuddenDeath { main_time: main_secs },
+            "fischer" => libgo_core::TimeControl::Fischer {
+                main_time: main_secs,
+                increment: self.fischer_increment_seconds.max(1),
+            },
+            "japanese" => libgo_core::TimeControl::Japanese {
+                main_time: main_secs,
+                periods: self.byoyomi_periods.max(1),
+                period_time: self.byoyomi_period_seconds.max(1),
+            },
+            "canadian" => libgo_core::TimeControl::Canadian {
+                main_time: main_secs,
+                stones: self.canadian_stones.max(1),
+                period_time: self.canadian_period_seconds.max(1),
+            },
+            _ => libgo_core::TimeControl::None,
+        }
     }
 }
 
@@ -553,6 +619,158 @@ fn view_game_info_tab<'a>(
     )
     .style(surface_container);
 
+    // 2. Time Control Card (TM / OT)
+    let tc_mode = state.time_control_mode.as_str();
+    let make_tc_btn = |m: &'static str, label: &'static str| {
+        let is_sel = tc_mode == m;
+        button(text(label).size(10))
+            .padding([3, 6])
+            .style(secondary_button(is_sel))
+            .on_press(Message::EditTimeControlMode(m.to_string()))
+    };
+
+    let tc_modes_row = row![
+        make_tc_btn("none", "None"),
+        make_tc_btn("sudden_death", "Sudden"),
+        make_tc_btn("fischer", "Fischer"),
+        make_tc_btn("japanese", "Byo-Yomi"),
+        make_tc_btn("canadian", "Canadian"),
+    ]
+    .spacing(4);
+
+    let mut tc_details = column![].spacing(4);
+
+    if tc_mode != "none" {
+        let main_mins = state.main_time_minutes;
+        tc_details = tc_details.push(
+            row![
+                text("Main Time (m):").size(11).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                text_input("Mins", &main_mins.to_string())
+                    .on_input(move |s| {
+                        if let Ok(v) = s.parse::<u32>() {
+                            Message::EditMainTimeMinutes(v)
+                        } else {
+                            Message::EditMainTimeMinutes(main_mins)
+                        }
+                    })
+                    .size(11)
+                    .padding([2, 6])
+                    .width(Length::Fixed(60.0)),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
+        );
+    }
+
+    match tc_mode {
+        "fischer" => {
+            let inc = state.fischer_increment_seconds;
+            tc_details = tc_details.push(
+                row![
+                    text("Increment (s):").size(11).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                    text_input("Sec", &inc.to_string())
+                        .on_input(move |s| {
+                            if let Ok(v) = s.parse::<u32>() {
+                                Message::EditFischerIncrement(v)
+                            } else {
+                                Message::EditFischerIncrement(inc)
+                            }
+                        })
+                        .size(11)
+                        .padding([2, 6])
+                        .width(Length::Fixed(60.0)),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+            );
+        }
+        "japanese" => {
+            let p = state.byoyomi_periods;
+            let s = state.byoyomi_period_seconds;
+            tc_details = tc_details.push(
+                row![
+                    text("Periods:").size(11).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                    text_input("Periods", &p.to_string())
+                        .on_input(move |v_str| {
+                            if let Ok(v) = v_str.parse::<u32>() {
+                                Message::EditByoyomiPeriods(v)
+                            } else {
+                                Message::EditByoyomiPeriods(p)
+                            }
+                        })
+                        .size(11)
+                        .padding([2, 6])
+                        .width(Length::Fixed(45.0)),
+                    text("Sec / Period:").size(11).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                    text_input("Sec", &s.to_string())
+                        .on_input(move |v_str| {
+                            if let Ok(v) = v_str.parse::<u32>() {
+                                Message::EditByoyomiPeriodSeconds(v)
+                            } else {
+                                Message::EditByoyomiPeriodSeconds(s)
+                            }
+                        })
+                        .size(11)
+                        .padding([2, 6])
+                        .width(Length::Fixed(45.0)),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+            );
+        }
+        "canadian" => {
+            let st = state.canadian_stones;
+            let s = state.canadian_period_seconds;
+            tc_details = tc_details.push(
+                row![
+                    text("Stones:").size(11).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                    text_input("Stones", &st.to_string())
+                        .on_input(move |v_str| {
+                            if let Ok(v) = v_str.parse::<u32>() {
+                                Message::EditCanadianStones(v)
+                            } else {
+                                Message::EditCanadianStones(st)
+                            }
+                        })
+                        .size(11)
+                        .padding([2, 6])
+                        .width(Length::Fixed(45.0)),
+                    text("Period (s):").size(11).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                    text_input("Sec", &s.to_string())
+                        .on_input(move |v_str| {
+                            if let Ok(v) = v_str.parse::<u32>() {
+                                Message::EditCanadianPeriodSeconds(v)
+                            } else {
+                                Message::EditCanadianPeriodSeconds(s)
+                            }
+                        })
+                        .size(11)
+                        .padding([2, 6])
+                        .width(Length::Fixed(55.0)),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+            );
+        }
+        _ => {}
+    }
+
+    let time_control_card = container(
+        column![
+            row![
+                text("⏱ Time Control (TM / OT)").size(12).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+                space().width(Length::Fill),
+                text(state.to_time_control().label()).size(10).style(|_| text::Style { color: Some(ACCENT_GOLD) }),
+            ]
+            .align_y(Alignment::Center),
+            tc_modes_row,
+            tc_details,
+        ]
+        .spacing(4)
+        .padding(8),
+    )
+    .style(surface_container);
+
     // Apply button
     let apply_btn = button(text("Apply to Game & SGF").size(12))
         .padding([6, 12])
@@ -562,6 +780,8 @@ fn view_game_info_tab<'a>(
 
     let panel_content = column![
         rules_card,
+        space().height(4.0),
+        time_control_card,
         space().height(4.0),
         analysis_card,
         space().height(4.0),

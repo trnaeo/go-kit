@@ -1,4 +1,4 @@
-#![cfg(feature = "gtp")]
+#![cfg(all(feature = "gtp", unix))]
 
 use std::path::PathBuf;
 use std::time::Duration;

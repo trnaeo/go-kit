@@ -658,6 +658,7 @@ impl GoGuiApp {
                 self.game.set_komi(self.edit_state.komi);
                 self.game.set_handicap(self.edit_state.handicap);
                 self.game.set_ruleset(&self.edit_state.ruleset);
+                self.game.set_time_control(self.edit_state.to_time_control());
                 self.game.set_player_black(PlayerInfo::new(
                     &self.edit_state.player_black_name,
                     &self.edit_state.player_black_rank,
@@ -673,7 +674,7 @@ impl GoGuiApp {
                 for slot in self.engine_mgr.active_slots() {
                     self.sync_engine_slot_with_game(slot);
                 }
-                self.set_toast("Game rules & player info applied and synced to SGF.".to_string());
+                self.set_toast("Game rules, time control & player info applied and synced to SGF.".to_string());
                 Task::none()
             }
 
@@ -988,44 +989,100 @@ impl GoGuiApp {
             }
 
             Message::EditTimeControlMode(mode) => {
-                self.config.rules.time_control.mode = mode;
-                let _ = save_config(&self.config);
+                match self.mode {
+                    AppMode::Edit => {
+                        self.edit_state.time_control_mode = mode;
+                    }
+                    AppMode::Config => {
+                        self.config.rules.time_control.mode = mode;
+                        let _ = save_config(&self.config);
+                    }
+                    _ => {}
+                }
                 Task::none()
             }
 
             Message::EditMainTimeMinutes(mins) => {
-                self.config.rules.time_control.main_time_minutes = mins;
-                let _ = save_config(&self.config);
+                match self.mode {
+                    AppMode::Edit => {
+                        self.edit_state.main_time_minutes = mins;
+                    }
+                    AppMode::Config => {
+                        self.config.rules.time_control.main_time_minutes = mins;
+                        let _ = save_config(&self.config);
+                    }
+                    _ => {}
+                }
                 Task::none()
             }
 
             Message::EditFischerIncrement(inc) => {
-                self.config.rules.time_control.fischer_increment_seconds = inc;
-                let _ = save_config(&self.config);
+                match self.mode {
+                    AppMode::Edit => {
+                        self.edit_state.fischer_increment_seconds = inc;
+                    }
+                    AppMode::Config => {
+                        self.config.rules.time_control.fischer_increment_seconds = inc;
+                        let _ = save_config(&self.config);
+                    }
+                    _ => {}
+                }
                 Task::none()
             }
 
             Message::EditByoyomiPeriods(periods) => {
-                self.config.rules.time_control.byoyomi_periods = periods;
-                let _ = save_config(&self.config);
+                match self.mode {
+                    AppMode::Edit => {
+                        self.edit_state.byoyomi_periods = periods;
+                    }
+                    AppMode::Config => {
+                        self.config.rules.time_control.byoyomi_periods = periods;
+                        let _ = save_config(&self.config);
+                    }
+                    _ => {}
+                }
                 Task::none()
             }
 
             Message::EditByoyomiPeriodSeconds(secs) => {
-                self.config.rules.time_control.byoyomi_period_seconds = secs;
-                let _ = save_config(&self.config);
+                match self.mode {
+                    AppMode::Edit => {
+                        self.edit_state.byoyomi_period_seconds = secs;
+                    }
+                    AppMode::Config => {
+                        self.config.rules.time_control.byoyomi_period_seconds = secs;
+                        let _ = save_config(&self.config);
+                    }
+                    _ => {}
+                }
                 Task::none()
             }
 
             Message::EditCanadianStones(stones) => {
-                self.config.rules.time_control.canadian_stones = stones;
-                let _ = save_config(&self.config);
+                match self.mode {
+                    AppMode::Edit => {
+                        self.edit_state.canadian_stones = stones;
+                    }
+                    AppMode::Config => {
+                        self.config.rules.time_control.canadian_stones = stones;
+                        let _ = save_config(&self.config);
+                    }
+                    _ => {}
+                }
                 Task::none()
             }
 
             Message::EditCanadianPeriodSeconds(secs) => {
-                self.config.rules.time_control.canadian_period_seconds = secs;
-                let _ = save_config(&self.config);
+                match self.mode {
+                    AppMode::Edit => {
+                        self.edit_state.canadian_period_seconds = secs;
+                    }
+                    AppMode::Config => {
+                        self.config.rules.time_control.canadian_period_seconds = secs;
+                        let _ = save_config(&self.config);
+                    }
+                    _ => {}
+                }
                 Task::none()
             }
         }
