@@ -1574,6 +1574,12 @@ impl GoGuiApp {
             return;
         }
 
+        // If an AI engine is currently active/running, do not stamp internal engine fallback immediately;
+        // let the AI engine analysis update the node asynchronously.
+        if self.engine_mgr.is_any_running() {
+            return;
+        }
+
         // Only evaluate internal score fallback if no AI engine evaluation has already been written
         if cur_node.get_property(&PropertyKey::Winrate).is_none()
             && self.config.system.record_internal_score_if_no_ai
@@ -1712,12 +1718,24 @@ impl GoGuiApp {
     }
 
     fn trigger_ai_analysis_if_active(&mut self) {
-        if self.engine_mgr.is_continuous_analyzing() && self.engine_mgr.is_slot_running(EngineSlot::General) {
-            let color_str = if self.game.current_turn() == StoneColor::Black { "B" } else { "W" };
-            let _ = self.engine_mgr.send_slot_raw(
-                EngineSlot::General,
-                &format!("kata-analyze {color_str} 20 ownership true"),
-            );
+        if self.engine_mgr.is_continuous_analyzing() {
+            let slot = if self.engine_mgr.is_slot_running(EngineSlot::General) {
+                Some(EngineSlot::General)
+            } else if self.engine_mgr.is_slot_running(EngineSlot::White) && self.game.current_turn() == StoneColor::Black {
+                Some(EngineSlot::White)
+            } else if self.engine_mgr.is_slot_running(EngineSlot::Black) && self.game.current_turn() == StoneColor::White {
+                Some(EngineSlot::Black)
+            } else {
+                None
+            };
+
+            if let Some(slot) = slot {
+                let color_str = if self.game.current_turn() == StoneColor::Black { "B" } else { "W" };
+                let _ = self.engine_mgr.send_slot_raw(
+                    slot,
+                    &format!("kata-analyze {color_str} 20 ownership true"),
+                );
+            }
         }
     }
 
@@ -1788,12 +1806,23 @@ impl GoGuiApp {
 
         // Update current node properties if best move exists
         if let Some(best) = info.best_move() {
-            let winrate_pct = format!("{:.1}", best.winrate * 100.0);
+            // Standard Go convention: All timeline graph winrate and score lead properties
+            // MUST be saved from Black's perspective (0.0 to 1.0, positive for Black, negative for White).
+            // - If position evaluated is Black to move: KataGo reports Black's perspective.
+            // - If position evaluated is White to move: KataGo reports White's perspective,
+            //   so Black's winrate is (1.0 - best.winrate) and score lead is negated (-best.score_lead).
+            let (wr_black, lead_black) = if self.game.current_turn() == StoneColor::Black {
+                (best.winrate, best.score_lead)
+            } else {
+                (1.0 - best.winrate, best.score_lead.map(|l| -l))
+            };
+
+            let winrate_pct = format!("{:.1}", (wr_black * 100.0).clamp(0.0, 100.0));
             let visits_str = best.visits.to_string();
             let cur_node = self.game.tree_mut().current_mut();
             cur_node.set_property(PropertyKey::Winrate, PropertyValue::Single(winrate_pct));
             cur_node.set_property(PropertyKey::Visits, PropertyValue::Single(visits_str));
-            if let Some(lead) = best.score_lead {
+            if let Some(lead) = lead_black {
                 cur_node.set_property(PropertyKey::ScoreLead, PropertyValue::Single(format!("{lead:+.1}")));
             }
             let engine_name = self
