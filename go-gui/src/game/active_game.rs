@@ -5,7 +5,7 @@ use go_board_widget::{
 use libgo_core::board::IllegalMoveError;
 use libgo_core::color::{Color as CoreColor, Move as CoreMove};
 use libgo_core::coord::Point as CorePoint;
-use libgo_core::game::{Game, Game13, Game19, Game9};
+use libgo_core::game::{ClockEvent, Game, Game13, Game19, Game9, PlayerClock, TimeControl};
 use libgo_core::rules::RuleSet;
 use libgo_core::sgf::{parse_sgf, serialize_sgf, SgfParseError};
 use libgo_core::tree::{GameTree, NodeId, PropertyKey, PropertyValue};
@@ -46,7 +46,7 @@ enum ActiveGameInner {
 }
 
 /// Encapsulates the active game state, bridging `libgo_core` rules, board state,
-/// tree navigation, SGF properties (`SZ`, `KM`, `HA`, `RU`, `PB`, `PW`, `BR`, `WR`), and widget representations.
+/// tree navigation, SGF properties (`SZ`, `KM`, `HA`, `RU`, `PB`, `PW`, `BR`, `WR`, `TM`, `OT`), and widget representations.
 #[derive(Debug, Clone)]
 pub struct ActiveGame {
     inner: ActiveGameInner,
@@ -63,10 +63,15 @@ impl Default for ActiveGame {
 impl ActiveGame {
     /// Creates a new game with the given board size, ruleset, and komi.
     pub fn new(size: u8, ruleset: RuleSet, komi: f32) -> Self {
+        Self::with_time_control(size, ruleset, komi, TimeControl::default())
+    }
+
+    /// Creates a new game with the given board size, ruleset, komi, and time control.
+    pub fn with_time_control(size: u8, ruleset: RuleSet, komi: f32, time_control: TimeControl) -> Self {
         let inner = match size {
-            9 => ActiveGameInner::Size9(Game::with_rules(ruleset, komi)),
-            13 => ActiveGameInner::Size13(Game::with_rules(ruleset, komi)),
-            _ => ActiveGameInner::Size19(Game::with_rules(ruleset, komi)),
+            9 => ActiveGameInner::Size9(Game::with_rules(ruleset, komi).with_time_control(time_control)),
+            13 => ActiveGameInner::Size13(Game::with_rules(ruleset, komi).with_time_control(time_control)),
+            _ => ActiveGameInner::Size19(Game::with_rules(ruleset, komi).with_time_control(time_control)),
         };
 
         let mut game = Self {
@@ -398,6 +403,122 @@ impl ActiveGame {
             ActiveGameInner::Size9(g) => g.resign(core_color),
             ActiveGameInner::Size13(g) => g.resign(core_color),
             ActiveGameInner::Size19(g) => g.resign(core_color),
+        }
+    }
+
+    /// Returns the active time control.
+    pub fn time_control(&self) -> TimeControl {
+        match &self.inner {
+            ActiveGameInner::Size9(g) => g.time_control,
+            ActiveGameInner::Size13(g) => g.time_control,
+            ActiveGameInner::Size19(g) => g.time_control,
+        }
+    }
+
+    /// Sets the time control and resets player clocks.
+    pub fn set_time_control(&mut self, time_control: TimeControl) {
+        match &mut self.inner {
+            ActiveGameInner::Size9(g) => g.set_time_control(time_control),
+            ActiveGameInner::Size13(g) => g.set_time_control(time_control),
+            ActiveGameInner::Size19(g) => g.set_time_control(time_control),
+        }
+    }
+
+    /// Returns references to (clock_black, clock_white).
+    pub fn clocks(&self) -> (&PlayerClock, &PlayerClock) {
+        match &self.inner {
+            ActiveGameInner::Size9(g) => (&g.clock_black, &g.clock_white),
+            ActiveGameInner::Size13(g) => (&g.clock_black, &g.clock_white),
+            ActiveGameInner::Size19(g) => (&g.clock_black, &g.clock_white),
+        }
+    }
+
+    /// Returns the black player clock.
+    pub fn clock_black(&self) -> &PlayerClock {
+        match &self.inner {
+            ActiveGameInner::Size9(g) => &g.clock_black,
+            ActiveGameInner::Size13(g) => &g.clock_black,
+            ActiveGameInner::Size19(g) => &g.clock_black,
+        }
+    }
+
+    /// Returns the white player clock.
+    pub fn clock_white(&self) -> &PlayerClock {
+        match &self.inner {
+            ActiveGameInner::Size9(g) => &g.clock_white,
+            ActiveGameInner::Size13(g) => &g.clock_white,
+            ActiveGameInner::Size19(g) => &g.clock_white,
+        }
+    }
+
+    /// Advances the active player's clock.
+    pub fn tick_clock(&mut self, delta_seconds: f32) -> Option<(WidgetStoneColor, ClockEvent)> {
+        let (color, event) = match &mut self.inner {
+            ActiveGameInner::Size9(g) => g.tick_clock(delta_seconds)?,
+            ActiveGameInner::Size13(g) => g.tick_clock(delta_seconds)?,
+            ActiveGameInner::Size19(g) => g.tick_clock(delta_seconds)?,
+        };
+        let widget_color = match color {
+            CoreColor::Black => WidgetStoneColor::Black,
+            CoreColor::White => WidgetStoneColor::White,
+        };
+        Some((widget_color, event))
+    }
+
+    /// Starts or resumes the clock for the player whose turn it is.
+    pub fn start_clock(&mut self) {
+        let turn = self.current_turn();
+        match &mut self.inner {
+            ActiveGameInner::Size9(g) => match turn {
+                WidgetStoneColor::Black => g.clock_black.start(),
+                WidgetStoneColor::White => g.clock_white.start(),
+            },
+            ActiveGameInner::Size13(g) => match turn {
+                WidgetStoneColor::Black => g.clock_black.start(),
+                WidgetStoneColor::White => g.clock_white.start(),
+            },
+            ActiveGameInner::Size19(g) => match turn {
+                WidgetStoneColor::Black => g.clock_black.start(),
+                WidgetStoneColor::White => g.clock_white.start(),
+            },
+        }
+    }
+
+    /// Pauses both player clocks.
+    pub fn pause_clock(&mut self) {
+        match &mut self.inner {
+            ActiveGameInner::Size9(g) => {
+                g.clock_black.pause();
+                g.clock_white.pause();
+            }
+            ActiveGameInner::Size13(g) => {
+                g.clock_black.pause();
+                g.clock_white.pause();
+            }
+            ActiveGameInner::Size19(g) => {
+                g.clock_black.pause();
+                g.clock_white.pause();
+            }
+        }
+    }
+
+    /// Whether either clock is running.
+    pub fn is_clock_running(&self) -> bool {
+        let (cb, cw) = self.clocks();
+        cb.is_running || cw.is_running
+    }
+
+    /// Handles timeout for a player.
+    #[allow(dead_code)]
+    pub fn timeout(&mut self, player: WidgetStoneColor) {
+        let core_color = match player {
+            WidgetStoneColor::Black => CoreColor::Black,
+            WidgetStoneColor::White => CoreColor::White,
+        };
+        match &mut self.inner {
+            ActiveGameInner::Size9(g) => g.timeout(core_color),
+            ActiveGameInner::Size13(g) => g.timeout(core_color),
+            ActiveGameInner::Size19(g) => g.timeout(core_color),
         }
     }
 
@@ -1065,4 +1186,50 @@ mod tests {
         assert!((p2.winrate - 0.520).abs() < 0.01);
         assert!((p2.score_lead - 0.8).abs() < 0.01);
     }
+
+    #[test]
+    fn test_active_game_time_controls_and_clocks() {
+        let tc = TimeControl::Fischer {
+            main_time: 300,
+            increment: 5,
+        };
+        let mut game = ActiveGame::with_time_control(19, RuleSet::default(), 6.5, tc);
+        assert_eq!(game.time_control(), tc);
+        assert_eq!(game.clock_black().formatted_time(), "05:00");
+        assert_eq!(game.clock_white().formatted_time(), "05:00");
+
+        game.start_clock();
+        assert!(game.is_clock_running());
+
+        // Black plays move at (3, 3)
+        game.play_at(WidgetPoint::new(3, 3)).unwrap();
+        assert!(!game.clock_black().is_running);
+        assert!(game.clock_white().is_running);
+        assert_eq!(game.clock_black().main_time_left, 305.0); // 300 + 5 increment
+
+        // SGF contains TM, OT, BL
+        let sgf = game.to_sgf();
+        assert!(sgf.contains("TM[300]"));
+        assert!(sgf.contains("OT[5 sec increment]"));
+        assert!(sgf.contains("BL[300.0]"));
+    }
+
+    #[test]
+    fn test_active_game_clock_ticking_and_timeout() {
+        let tc = TimeControl::SuddenDeath { main_time: 10 };
+        let mut game = ActiveGame::with_time_control(9, RuleSet::default(), 6.5, tc);
+        game.start_clock();
+
+        let event = game.tick_clock(12.0);
+        assert_eq!(
+            event,
+            Some((WidgetStoneColor::Black, ClockEvent::Timeout))
+        );
+        assert!(game.is_game_over());
+        assert_eq!(
+            game.tree().root().get_property_str(&PropertyKey::RE),
+            Some("W+T")
+        );
+    }
 }
+

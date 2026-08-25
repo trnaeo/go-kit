@@ -37,6 +37,7 @@ pub struct GoGuiApp {
     toast_message: Option<String>,
     is_bot_match_running: bool,
     latest_analysis: Option<libgo_gtp::AnalysisInfo>,
+    last_clock_tick: Option<std::time::Instant>,
 }
 
 impl Default for GoGuiApp {
@@ -47,7 +48,13 @@ impl Default for GoGuiApp {
         } else {
             RuleSet::Japanese
         };
-        let game = ActiveGame::new(config.rules.board_size, ruleset, config.rules.komi);
+        let time_control = config.rules.time_control.to_time_control();
+        let game = ActiveGame::with_time_control(
+            config.rules.board_size,
+            ruleset,
+            config.rules.komi,
+            time_control,
+        );
         let mut board_data = game.to_board_data();
         board_data.show_coordinates = config.appearance.show_coordinates;
 
@@ -71,6 +78,7 @@ impl Default for GoGuiApp {
             toast_message: None,
             is_bot_match_running: false,
             latest_analysis: None,
+            last_clock_tick: None,
         };
         app.engine_mgr.set_debug_logging(app.config.system.debug_gtp_logging);
         app.update_live_evaluation();
@@ -86,6 +94,10 @@ impl GoGuiApp {
             if let Some(rx) = self.engine_mgr.response_receiver(slot) {
                 subs.push(engine_subscription(slot, rx));
             }
+        }
+
+        if self.mode == AppMode::Play && !self.game.is_game_over() && self.game.is_clock_running() {
+            subs.push(iced::time::every(Duration::from_millis(100)).map(Message::ClockTick));
         }
 
         if subs.is_empty() {
@@ -139,6 +151,13 @@ impl GoGuiApp {
                 let current_turn = self.game.current_turn();
                 match self.game.pass() {
                     Ok(_) => {
+                        if !self.game.is_clock_running()
+                            && !self.game.is_game_over()
+                            && self.game.time_control() != libgo_core::TimeControl::None
+                        {
+                            self.game.start_clock();
+                            self.last_clock_tick = Some(std::time::Instant::now());
+                        }
                         self.board_cache.invalidate_stones();
                         self.sync_board_presentation();
                         self.set_toast(format!("Pass: {:?}", current_turn));
@@ -171,14 +190,17 @@ impl GoGuiApp {
                 } else {
                     RuleSet::Japanese
                 };
-                self.game = ActiveGame::new(
+                let time_control = self.config.rules.time_control.to_time_control();
+                self.game = ActiveGame::with_time_control(
                     self.config.rules.board_size,
                     ruleset,
                     self.config.rules.komi,
+                    time_control,
                 );
                 self.board_cache.clear();
                 self.sync_board_presentation();
                 self.is_bot_match_running = false;
+                self.last_clock_tick = None;
                 self.set_toast("New game started.".to_string());
 
                 if self.engine_mgr.is_any_running() {
@@ -917,6 +939,95 @@ impl GoGuiApp {
                 self.toast_message = None;
                 Task::none()
             }
+
+            // --- Clock & Time Management ---
+            Message::ClockTick(now) => {
+                let delta = if let Some(last) = self.last_clock_tick {
+                    let d = now.duration_since(last).as_secs_f32();
+                    if d > 0.0 && d < 2.0 { d } else { 0.1 }
+                } else {
+                    0.1
+                };
+                self.last_clock_tick = Some(now);
+
+                if let Some((color, event)) = self.game.tick_clock(delta) {
+                    match event {
+                        libgo_core::ClockEvent::Timeout => {
+                            self.set_toast(format!("Time Out! {:?} lost the match on time.", color));
+                            self.sync_board_presentation();
+                        }
+                        libgo_core::ClockEvent::EnteredOvertime => {
+                            self.set_toast(format!("{:?} entered Overtime / Byo-yomi!", color));
+                        }
+                        libgo_core::ClockEvent::ByoYomiPeriodUsed { periods_left } => {
+                            self.set_toast(format!("{:?} byo-yomi period used ({} remaining)", color, periods_left));
+                        }
+                    }
+                }
+                Task::none()
+            }
+
+            Message::ToggleClockPause => {
+                if self.game.is_clock_running() {
+                    self.game.pause_clock();
+                    self.set_toast("Clock paused.".to_string());
+                } else {
+                    self.game.start_clock();
+                    self.last_clock_tick = Some(std::time::Instant::now());
+                    self.set_toast("Clock running.".to_string());
+                }
+                Task::none()
+            }
+
+            Message::ResetClocks => {
+                let tc = self.game.time_control();
+                self.game.set_time_control(tc);
+                self.last_clock_tick = None;
+                self.set_toast("Clocks reset to initial time.".to_string());
+                Task::none()
+            }
+
+            Message::EditTimeControlMode(mode) => {
+                self.config.rules.time_control.mode = mode;
+                let _ = save_config(&self.config);
+                Task::none()
+            }
+
+            Message::EditMainTimeMinutes(mins) => {
+                self.config.rules.time_control.main_time_minutes = mins;
+                let _ = save_config(&self.config);
+                Task::none()
+            }
+
+            Message::EditFischerIncrement(inc) => {
+                self.config.rules.time_control.fischer_increment_seconds = inc;
+                let _ = save_config(&self.config);
+                Task::none()
+            }
+
+            Message::EditByoyomiPeriods(periods) => {
+                self.config.rules.time_control.byoyomi_periods = periods;
+                let _ = save_config(&self.config);
+                Task::none()
+            }
+
+            Message::EditByoyomiPeriodSeconds(secs) => {
+                self.config.rules.time_control.byoyomi_period_seconds = secs;
+                let _ = save_config(&self.config);
+                Task::none()
+            }
+
+            Message::EditCanadianStones(stones) => {
+                self.config.rules.time_control.canadian_stones = stones;
+                let _ = save_config(&self.config);
+                Task::none()
+            }
+
+            Message::EditCanadianPeriodSeconds(secs) => {
+                self.config.rules.time_control.canadian_period_seconds = secs;
+                let _ = save_config(&self.config);
+                Task::none()
+            }
         }
     }
 
@@ -996,6 +1107,13 @@ impl GoGuiApp {
 
                 match self.game.play_at(point) {
                     Ok(_) => {
+                        if !self.game.is_clock_running()
+                            && !self.game.is_game_over()
+                            && self.game.time_control() != libgo_core::TimeControl::None
+                        {
+                            self.game.start_clock();
+                            self.last_clock_tick = Some(std::time::Instant::now());
+                        }
                         self.board_cache.invalidate_stones();
                         self.sync_board_presentation();
                         if let Some(gtp_vertex) = widget_to_gtp(point, self.game.board_size()) {
@@ -1166,6 +1284,39 @@ impl GoGuiApp {
                 }
             }
         }
+
+        // Send time settings to engine if time control is active
+        match self.game.time_control() {
+            libgo_core::TimeControl::SuddenDeath { main_time } => {
+                let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::TimeSettings {
+                    main_time,
+                    byo_yomi_time: 0,
+                    byo_yomi_stones: 0,
+                });
+            }
+            libgo_core::TimeControl::Fischer { main_time, .. } => {
+                let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::TimeSettings {
+                    main_time,
+                    byo_yomi_time: 0,
+                    byo_yomi_stones: 0,
+                });
+            }
+            libgo_core::TimeControl::Japanese { main_time, period_time, periods } => {
+                let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::TimeSettings {
+                    main_time,
+                    byo_yomi_time: period_time,
+                    byo_yomi_stones: periods,
+                });
+            }
+            libgo_core::TimeControl::Canadian { main_time, stones, period_time } => {
+                let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::TimeSettings {
+                    main_time,
+                    byo_yomi_time: period_time,
+                    byo_yomi_stones: stones,
+                });
+            }
+            libgo_core::TimeControl::None => {}
+        }
     }
 
     /// Forwards a move to all running engine slots except the source engine that generated it.
@@ -1185,6 +1336,19 @@ impl GoGuiApp {
 
         if let PlayerController::Engine(_) = player_info.controller {
             if self.is_bot_match_running || self.engine_mgr.is_any_running() {
+                // Synchronize time_left with GTP bots
+                let (b_time, b_ot) = self.game.clock_black().to_sgf_time_left();
+                let (w_time, w_ot) = self.game.clock_white().to_sgf_time_left();
+                self.engine_mgr.broadcast_command(GtpCommand::TimeLeft {
+                    color: libgo_gtp::Color::Black,
+                    time: b_time.max(0.0) as u32,
+                    stones: b_ot.unwrap_or(0),
+                });
+                self.engine_mgr.broadcast_command(GtpCommand::TimeLeft {
+                    color: libgo_gtp::Color::White,
+                    time: w_time.max(0.0) as u32,
+                    stones: w_ot.unwrap_or(0),
+                });
                 return Task::done(Message::TriggerBotMove(turn));
             }
         }

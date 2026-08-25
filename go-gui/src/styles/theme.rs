@@ -188,3 +188,29 @@ pub fn danger_button(_theme: &Theme, status: button::Status) -> button::Style {
         ..Default::default()
     }
 }
+
+/// Container style for an active player's clock badge.
+pub fn clock_active_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(Color::from_rgba(0.92, 0.72, 0.38, 0.15))),
+        border: Border {
+            color: ACCENT_GOLD,
+            width: 1.5,
+            radius: Radius::from(4.0),
+        },
+        ..Default::default()
+    }
+}
+
+/// Container style for a player in overtime / urgent time.
+pub fn clock_urgent_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(Color::from_rgba(0.92, 0.32, 0.32, 0.20))),
+        border: Border {
+            color: ACCENT_RED,
+            width: 1.5,
+            radius: Radius::from(4.0),
+        },
+        ..Default::default()
+    }
+}

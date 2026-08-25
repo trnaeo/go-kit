@@ -27,7 +27,9 @@ pub use board::{
 };
 pub use color::{Color, Move};
 pub use coord::{CoordError, Point};
-pub use game::{Game, Game13, Game19, Game9};
+pub use game::{
+    ClockEvent, ClockPhase, Game, Game13, Game19, Game9, PlayerClock, TimeControl,
+};
 pub use rules::{score_board, KoRule, RuleSet, ScoreResult, ScoringMethod};
 pub use sgf::{parse_sgf, serialize_sgf, SgfParseError};
 pub use tree::{

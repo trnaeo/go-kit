@@ -54,6 +54,9 @@ pub struct RuleConfig {
     pub handicap: u32,
     /// Ruleset name (e.g. "japanese", "chinese").
     pub ruleset: String,
+    /// Default time control settings.
+    #[serde(default)]
+    pub time_control: TimeControlConfig,
 }
 
 impl Default for RuleConfig {
@@ -63,6 +66,58 @@ impl Default for RuleConfig {
             komi: 6.5,
             handicap: 0,
             ruleset: "japanese".to_string(),
+            time_control: TimeControlConfig::default(),
+        }
+    }
+}
+
+/// Time control configuration preferences.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TimeControlConfig {
+    /// Time control mode ("none", "sudden_death", "fischer", "japanese", "canadian")
+    pub mode: String,
+    pub main_time_minutes: u32,
+    pub fischer_increment_seconds: u32,
+    pub byoyomi_periods: u32,
+    pub byoyomi_period_seconds: u32,
+    pub canadian_stones: u32,
+    pub canadian_period_seconds: u32,
+}
+
+impl Default for TimeControlConfig {
+    fn default() -> Self {
+        Self {
+            mode: "japanese".to_string(),
+            main_time_minutes: 20,
+            fischer_increment_seconds: 10,
+            byoyomi_periods: 3,
+            byoyomi_period_seconds: 30,
+            canadian_stones: 25,
+            canadian_period_seconds: 600,
+        }
+    }
+}
+
+impl TimeControlConfig {
+    pub fn to_time_control(&self) -> libgo_core::TimeControl {
+        let main_time = self.main_time_minutes * 60;
+        match self.mode.as_str() {
+            "sudden_death" => libgo_core::TimeControl::SuddenDeath { main_time },
+            "fischer" => libgo_core::TimeControl::Fischer {
+                main_time,
+                increment: self.fischer_increment_seconds,
+            },
+            "japanese" => libgo_core::TimeControl::Japanese {
+                main_time,
+                periods: self.byoyomi_periods,
+                period_time: self.byoyomi_period_seconds,
+            },
+            "canadian" => libgo_core::TimeControl::Canadian {
+                main_time,
+                stones: self.canadian_stones,
+                period_time: self.canadian_period_seconds,
+            },
+            _ => libgo_core::TimeControl::None,
         }
     }
 }

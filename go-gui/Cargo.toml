@@ -12,7 +12,7 @@ libgo-engine = { path = "../libgo-engine", features = ["gtp"] }
 go-board-widget = { path = "../go-board-widget", features = ["libgo-core"] }
 go-chart-widget = { path = "../go-chart-widget", features = ["libgo-core"] }
 
-iced = { version = "0.14", features = ["canvas", "svg", "advanced"] }
+iced = { version = "0.14", features = ["canvas", "svg", "advanced", "tokio"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 rfd = "0.15"

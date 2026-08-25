@@ -8,7 +8,7 @@ use crate::game::{ActiveGame, PlayerController};
 use crate::messages::{AppMode, Message};
 use crate::styles::{
     danger_button, primary_button, secondary_button, surface_container, ACCENT_BLUE,
-    ACCENT_GOLD, ACCENT_GREEN, TEXT_MUTED, TEXT_PRIMARY,
+    ACCENT_GOLD, ACCENT_GREEN, ACCENT_RED, TEXT_MUTED, TEXT_PRIMARY,
 };
 
 /// Renders the top navigation header bar with responsive layout and compact styling.
@@ -65,16 +65,37 @@ pub fn view_header<'a>(
 
     let file_actions_row = row![new_btn, open_btn, save_btn].spacing(4);
 
-    // 3. Player Information & Captures
+    // 3. Player Information, Captures & Clocks
     let (b_caps, w_caps) = game.captures();
     let turn = game.current_turn();
-    let turn_text = if is_scoring_phase && is_play {
-        "🟡 Scoring Phase"
+    let is_timed = game.time_control() != libgo_core::TimeControl::None;
+
+    let b_clock = game.clock_black();
+    let w_clock = game.clock_white();
+
+    let b_clock_text = b_clock.formatted_time();
+    let w_clock_text = w_clock.formatted_time();
+
+    let b_is_active = is_timed && turn == StoneColor::Black && b_clock.is_running;
+    let w_is_active = is_timed && turn == StoneColor::White && w_clock.is_running;
+
+    let b_is_urgent = b_clock.is_in_overtime() || (b_clock.main_time_left < 30.0 && b_clock.main_time_left > 0.0);
+    let w_is_urgent = w_clock.is_in_overtime() || (w_clock.main_time_left < 30.0 && w_clock.main_time_left > 0.0);
+
+    let b_clock_style = if b_is_urgent {
+        crate::styles::clock_urgent_container
+    } else if b_is_active {
+        crate::styles::clock_active_container
     } else {
-        match turn {
-            StoneColor::Black => "Turn: ●",
-            StoneColor::White => "Turn: ○",
-        }
+        surface_container
+    };
+
+    let w_clock_style = if w_is_urgent {
+        crate::styles::clock_urgent_container
+    } else if w_is_active {
+        crate::styles::clock_active_container
+    } else {
+        surface_container
     };
 
     let b_ctrl_tag = match game.player_black.controller {
@@ -87,32 +108,89 @@ pub fn view_header<'a>(
         PlayerController::Engine(idx) => config.engines.get(idx).map(|e| e.name.as_str()).unwrap_or("Bot"),
     };
 
-    let player_info = row![
+    let turn_text = if is_scoring_phase && is_play {
+        "🟡 Scoring Phase"
+    } else {
+        match turn {
+            StoneColor::Black => "Turn: ●",
+            StoneColor::White => "Turn: ○",
+        }
+    };
+
+    let mut player_info_items = vec![
         text(format!("● {} [{}]: {}", game.player_black.name, b_ctrl_tag, b_caps))
             .size(12)
             .style(|_| text::Style {
                 color: Some(TEXT_PRIMARY)
+            })
+            .into(),
+    ];
+
+    if is_timed {
+        let b_badge = container(
+            text(format!("⏱ {b_clock_text}")).size(12).style(move |_| text::Style {
+                color: Some(if b_is_urgent { ACCENT_RED } else if b_is_active { ACCENT_GOLD } else { TEXT_PRIMARY }),
             }),
-        text("|").size(12).style(|_| text::Style {
-            color: Some(TEXT_MUTED)
-        }),
+        )
+        .padding([2, 6])
+        .style(b_clock_style);
+        player_info_items.push(b_badge.into());
+    }
+
+    player_info_items.push(
+        text("|").size(12).style(|_| text::Style { color: Some(TEXT_MUTED) }).into(),
+    );
+
+    player_info_items.push(
         text(format!("○ {} [{}]: {}", game.player_white.name, w_ctrl_tag, w_caps))
             .size(12)
             .style(|_| text::Style {
                 color: Some(TEXT_PRIMARY)
+            })
+            .into(),
+    );
+
+    if is_timed {
+        let w_badge = container(
+            text(format!("⏱ {w_clock_text}")).size(12).style(move |_| text::Style {
+                color: Some(if w_is_urgent { ACCENT_RED } else if w_is_active { ACCENT_GOLD } else { TEXT_PRIMARY }),
             }),
+        )
+        .padding([2, 6])
+        .style(w_clock_style);
+        player_info_items.push(w_badge.into());
+    }
+
+    player_info_items.push(
         text(format!("(K: {:.1})", game.komi()))
             .size(11)
             .style(|_| text::Style {
                 color: Some(TEXT_MUTED)
-            }),
+            })
+            .into(),
+    );
+
+    player_info_items.push(
         container(text(turn_text).size(12).style(|_| text::Style {
             color: Some(ACCENT_GOLD)
         }))
-        .padding([2, 4]),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
+        .padding([2, 4])
+        .into(),
+    );
+
+    if is_timed && is_play {
+        let is_running = game.is_clock_running();
+        let pause_label = if is_running { "⏸" } else { "▶" };
+        let pause_btn = button(text(pause_label).size(11))
+            .padding([3, 6])
+            .style(secondary_button(is_running))
+            .on_press(Message::ToggleClockPause);
+        player_info_items.push(pause_btn.into());
+    }
+
+    let player_info = row(player_info_items)
+        .spacing(6)
+        .align_y(Alignment::Center);
 
     // 4. Engine Controls & Status
     let is_both_bots = matches!(game.player_black.controller, PlayerController::Engine(_))

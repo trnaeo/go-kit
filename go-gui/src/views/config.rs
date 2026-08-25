@@ -32,6 +32,7 @@ pub fn view_config<'a>(
     let form_content: Element<'a, Message> = match state.active_category {
         ConfigCategory::Engines => view_engines_form(config, state),
         ConfigCategory::Appearance => view_appearance_form(&config.appearance),
+        ConfigCategory::RulesTime => view_rules_time_form(config),
         ConfigCategory::System => view_system_form(config),
     };
 
@@ -80,6 +81,7 @@ fn view_category_nav<'a>(active_category: ConfigCategory) -> Element<'a, Message
         space().height(8.0),
         make_cat_btn(ConfigCategory::Engines, "🤖 Go Engines"),
         make_cat_btn(ConfigCategory::Appearance, "🎨 Appearance & UI"),
+        make_cat_btn(ConfigCategory::RulesTime, "⏱ Rules & Time Control"),
         make_cat_btn(ConfigCategory::System, "⚙ System Preferences"),
     ]
     .spacing(6);
@@ -400,4 +402,128 @@ fn view_system_form<'a>(config: &'a AppConfig) -> Element<'a, Message> {
     ]
     .spacing(6)
     .into()
+}
+
+fn view_rules_time_form<'a>(config: &'a AppConfig) -> Element<'a, Message> {
+    let tc = &config.rules.time_control;
+    let mode = tc.mode.as_str();
+
+    let make_mode_btn = |m: &'static str, label: &'static str| {
+        let is_active = mode == m;
+        button(text(label).size(12))
+            .padding([6, 12])
+            .style(secondary_button(is_active))
+            .on_press(Message::EditTimeControlMode(m.to_string()))
+    };
+
+    let mode_row = row![
+        make_mode_btn("none", "No Time Limit"),
+        make_mode_btn("sudden_death", "Sudden Death"),
+        make_mode_btn("fischer", "Fischer"),
+        make_mode_btn("japanese", "Japanese Byo-Yomi"),
+        make_mode_btn("canadian", "Canadian"),
+    ]
+    .spacing(6);
+
+    let mut details_col = column![].spacing(10);
+
+    if mode != "none" {
+        // Main time slider
+        let mins = tc.main_time_minutes;
+        let main_time_slider = slider(1..=120, mins, Message::EditMainTimeMinutes);
+        details_col = details_col.push(
+            column![
+                text(format!("Main Time: {mins} minutes")).size(13).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+                main_time_slider,
+            ]
+            .spacing(4),
+        );
+    }
+
+    match mode {
+        "fischer" => {
+            let inc = tc.fischer_increment_seconds;
+            let inc_slider = slider(1..=60, inc, Message::EditFischerIncrement);
+            details_col = details_col.push(
+                column![
+                    text(format!("Increment per Move: {inc} seconds")).size(13).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+                    inc_slider,
+                ]
+                .spacing(4),
+            );
+        }
+        "japanese" => {
+            let p = tc.byoyomi_periods;
+            let p_slider = slider(1..=10, p, Message::EditByoyomiPeriods);
+
+            let s = tc.byoyomi_period_seconds;
+            let s_slider = slider(5..=120, s, Message::EditByoyomiPeriodSeconds);
+
+            details_col = details_col.push(
+                column![
+                    text(format!("Byo-Yomi Periods: {p}")).size(13).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+                    p_slider,
+                    space().height(4.0),
+                    text(format!("Time per Period: {s} seconds")).size(13).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+                    s_slider,
+                ]
+                .spacing(4),
+            );
+        }
+        "canadian" => {
+            let st = tc.canadian_stones;
+            let st_slider = slider(5..=50, st, Message::EditCanadianStones);
+
+            let s = tc.canadian_period_seconds;
+            let s_slider = slider(30..=1800, s, Message::EditCanadianPeriodSeconds);
+
+            details_col = details_col.push(
+                column![
+                    text(format!("Stones Required per Period: {st}")).size(13).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+                    st_slider,
+                    space().height(4.0),
+                    text(format!("Period Duration: {} ({s}s)", format_seconds(s))).size(13).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+                    s_slider,
+                ]
+                .spacing(4),
+            );
+        }
+        _ => {}
+    }
+
+    let summary_box = container(
+        column![
+            text("Active Time Settings Summary").size(13).style(|_| text::Style { color: Some(ACCENT_GOLD) }),
+            text(tc.to_time_control().label()).size(13).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+        ]
+        .spacing(4),
+    )
+    .padding(10)
+    .style(surface_container);
+
+    column![
+        text("Game Rules & Time Management").size(16).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+        space().height(6.0),
+        text("Select default time control rules for newly started matches:")
+            .size(13)
+            .style(|_| text::Style { color: Some(TEXT_MUTED) }),
+        space().height(4.0),
+        mode_row,
+        space().height(10.0),
+        details_col,
+        space().height(12.0),
+        summary_box,
+    ]
+    .spacing(6)
+    .into()
+}
+
+fn format_seconds(s: u32) -> String {
+    if s >= 60 && s % 60 == 0 {
+        format!("{} min", s / 60)
+    } else if s >= 60 {
+        format!("{}m {}s", s / 60, s % 60)
+    } else {
+        format!("{s}s")
+    }
 }

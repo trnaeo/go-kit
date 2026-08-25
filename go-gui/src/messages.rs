@@ -56,6 +56,7 @@ pub enum ConfigCategory {
     #[default]
     Engines,
     Appearance,
+    RulesTime,
     System,
 }
 
@@ -161,6 +162,19 @@ pub enum Message {
     ResumeGameFromScore,
     TriggerManualScoring,
 
+    // --- Clock & Time Management ---
+    ClockTick(std::time::Instant),
+    ToggleClockPause,
+    ResetClocks,
+    EditTimeControlMode(String),
+    EditMainTimeMinutes(u32),
+    EditFischerIncrement(u32),
+    EditByoyomiPeriods(u32),
+    EditByoyomiPeriodSeconds(u32),
+    EditCanadianStones(u32),
+    EditCanadianPeriodSeconds(u32),
+
     // --- Toast / Status Notifications ---
     DismissToast,
 }
+

@@ -1,6 +1,7 @@
 use crate::board::board::{Board, IllegalMoveError, MoveResult};
 use crate::color::{Color, Move};
 use crate::coord::Point;
+use crate::game::time::{ClockEvent, PlayerClock, TimeControl};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::scoring::{score_board, ScoreResult};
 use crate::rules::validator::validate_move;
@@ -16,6 +17,9 @@ pub struct Game<const N: usize, const WORDS: usize> {
     pub ruleset: RuleSet,
     pub komi: f32,
     pub handicap: u32,
+    pub time_control: TimeControl,
+    pub clock_black: PlayerClock,
+    pub clock_white: PlayerClock,
     pub history: Vec<u64>,
     pub consecutive_passes: u32,
     pub is_game_over: bool,
@@ -27,6 +31,7 @@ impl<const N: usize, const WORDS: usize> Game<N, WORDS> {
         let komi = ruleset.default_komi();
         let board = Board::<N, WORDS>::default();
         let history = vec![board.zobrist_hash];
+        let time_control = TimeControl::default();
 
         let mut tree = GameTree::new();
         tree.root_mut().set_property(PropertyKey::SZ, PropertyValue::Single(N.to_string()));
@@ -39,6 +44,9 @@ impl<const N: usize, const WORDS: usize> Game<N, WORDS> {
             ruleset,
             komi,
             handicap: 0,
+            time_control,
+            clock_black: PlayerClock::new(time_control),
+            clock_white: PlayerClock::new(time_control),
             history,
             consecutive_passes: 0,
             is_game_over: false,
@@ -54,6 +62,24 @@ impl<const N: usize, const WORDS: usize> Game<N, WORDS> {
         g
     }
 
+    pub fn with_time_control(mut self, time_control: TimeControl) -> Self {
+        self.set_time_control(time_control);
+        self
+    }
+
+    pub fn set_time_control(&mut self, time_control: TimeControl) {
+        self.time_control = time_control;
+        self.clock_black = PlayerClock::new(time_control);
+        self.clock_white = PlayerClock::new(time_control);
+
+        if let Some(tm) = time_control.to_sgf_tm() {
+            self.tree.root_mut().set_property(PropertyKey::TM, PropertyValue::Single(tm));
+        }
+        if let Some(ot) = time_control.to_sgf_ot() {
+            self.tree.root_mut().set_property(PropertyKey::OT, PropertyValue::Single(ot));
+        }
+    }
+
     /// Creates a `Game` instance initialized from an existing `GameTree`,
     /// synchronizing the board state to the end of the tree's main line.
     pub fn from_tree(tree: GameTree) -> Self {
@@ -67,6 +93,11 @@ impl<const N: usize, const WORDS: usize> Game<N, WORDS> {
         if let Some(ru_str) = root.get_property_str(&PropertyKey::RU) {
             game.ruleset = RuleSet::from_sgf_str(ru_str);
         }
+
+        let tm_str = root.get_property_str(&PropertyKey::TM);
+        let ot_str = root.get_property_str(&PropertyKey::OT);
+        let tc = TimeControl::from_sgf(tm_str, ot_str);
+        game.set_time_control(tc);
 
         game.tree = tree;
         let last_mainline_node = game.tree.mainline().last().map(|n| n.id).unwrap_or(game.tree.root);
@@ -93,6 +124,28 @@ impl<const N: usize, const WORDS: usize> Game<N, WORDS> {
         &mut self.tree
     }
 
+    /// Advances the clock of the active player to move.
+    pub fn tick_clock(&mut self, delta_seconds: f32) -> Option<(Color, ClockEvent)> {
+        if self.is_game_over {
+            return None;
+        }
+
+        let turn = self.board.turn;
+        let clock = match turn {
+            Color::Black => &mut self.clock_black,
+            Color::White => &mut self.clock_white,
+        };
+
+        if let Some(event) = clock.tick(delta_seconds) {
+            if event == ClockEvent::Timeout {
+                self.timeout(turn);
+            }
+            Some((turn, event))
+        } else {
+            None
+        }
+    }
+
     /// Plays a move for the current player to move.
     pub fn play_move(&mut self, mv: Move) -> Result<MoveResult<WORDS>, IllegalMoveError> {
         if self.is_game_over {
@@ -106,7 +159,50 @@ impl<const N: usize, const WORDS: usize> Game<N, WORDS> {
         let result = self.board.play_move(mv)?;
 
         // Record in GameTree
-        self.tree.play_move(current_color, mv, N);
+        let new_node_id = self.tree.play_move(current_color, mv, N);
+
+        // Record SGF time stamps and update player clocks
+        let (time_left, ot_count) = match current_color {
+            Color::Black => {
+                let was_running = self.clock_black.is_running;
+                let data = self.clock_black.to_sgf_time_left();
+                self.clock_black.register_move();
+                if was_running {
+                    self.clock_black.pause();
+                    self.clock_white.start();
+                }
+                data
+            }
+            Color::White => {
+                let was_running = self.clock_white.is_running;
+                let data = self.clock_white.to_sgf_time_left();
+                self.clock_white.register_move();
+                if was_running {
+                    self.clock_white.pause();
+                    self.clock_black.start();
+                }
+                data
+            }
+        };
+
+        if self.time_control != TimeControl::None {
+            if let Some(node) = self.tree.get_node_mut(new_node_id) {
+                match current_color {
+                    Color::Black => {
+                        node.set_property(PropertyKey::BL, PropertyValue::Single(format!("{:.1}", time_left)));
+                        if let Some(ob) = ot_count {
+                            node.set_property(PropertyKey::OB, PropertyValue::Single(ob.to_string()));
+                        }
+                    }
+                    Color::White => {
+                        node.set_property(PropertyKey::WL, PropertyValue::Single(format!("{:.1}", time_left)));
+                        if let Some(ow) = ot_count {
+                            node.set_property(PropertyKey::OW, PropertyValue::Single(ow.to_string()));
+                        }
+                    }
+                }
+            }
+        }
 
         // Update history
         self.history.push(self.board.zobrist_hash);
@@ -116,6 +212,8 @@ impl<const N: usize, const WORDS: usize> Game<N, WORDS> {
             self.consecutive_passes += 1;
             if self.consecutive_passes >= 2 {
                 self.is_game_over = true;
+                self.clock_black.pause();
+                self.clock_white.pause();
             }
         } else {
             self.consecutive_passes = 0;
@@ -130,8 +228,19 @@ impl<const N: usize, const WORDS: usize> Game<N, WORDS> {
 
     pub fn resign(&mut self, player: Color) {
         self.is_game_over = true;
-        let winner = player.opponent();
+        self.clock_black.pause();
+        self.clock_white.pause();
+        let winner = player.opponent().to_char();
         let res_str = format!("{winner}+R");
+        self.tree.root_mut().set_property(PropertyKey::RE, PropertyValue::Single(res_str));
+    }
+
+    pub fn timeout(&mut self, player: Color) {
+        self.is_game_over = true;
+        self.clock_black.pause();
+        self.clock_white.pause();
+        let winner = player.opponent().to_char();
+        let res_str = format!("{winner}+T");
         self.tree.root_mut().set_property(PropertyKey::RE, PropertyValue::Single(res_str));
     }
 
@@ -325,4 +434,45 @@ mod tests {
             Err(IllegalMoveError::GameOver)
         );
     }
+
+    #[test]
+    fn test_game_time_control_and_sgf() {
+        let tc = TimeControl::Japanese {
+            main_time: 1800,
+            periods: 5,
+            period_time: 30,
+        };
+        let mut game = Game19::new().with_time_control(tc);
+        game.clock_black.start();
+
+        game.play_move(Move::Place(Point::new(3, 3))).unwrap(); // B
+        assert!(game.clock_white.is_running);
+        assert!(!game.clock_black.is_running);
+
+        let sgf = game.to_sgf();
+        assert!(sgf.contains("TM[1800]"));
+        assert!(sgf.contains("OT[5x30 byo-yomi]"));
+        assert!(sgf.contains("BL[1800.0]"));
+
+        // Parse back
+        let reloaded = Game19::from_sgf(&sgf).unwrap();
+        assert_eq!(reloaded.time_control, tc);
+    }
+
+    #[test]
+    fn test_game_timeout() {
+        let tc = TimeControl::SuddenDeath { main_time: 5 };
+        let mut game = Game9::new().with_time_control(tc);
+        game.clock_black.start();
+
+        // Black runs out of time
+        let res = game.tick_clock(6.0);
+        assert_eq!(res, Some((Color::Black, ClockEvent::Timeout)));
+        assert!(game.is_game_over);
+        assert_eq!(
+            game.tree.root().get_property_str(&PropertyKey::RE),
+            Some("W+T")
+        );
+    }
 }
+
