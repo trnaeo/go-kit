@@ -1,3 +1,5 @@
+#![windows_subsystem = "windows"]
+
 mod app;
 mod config;
 mod engine;
@@ -24,13 +26,9 @@ pub fn main() -> iced::Result {
         ..Default::default()
     };
 
-    iced::application(
-        GoGuiApp::default,
-        GoGuiApp::update,
-        GoGuiApp::view,
-    )
-    .subscription(GoGuiApp::subscription)
-    .window(window_settings)
-    .title("Go GUI - Professional Baduk / Weiqi Desktop")
-    .run()
+    iced::application(GoGuiApp::default, GoGuiApp::update, GoGuiApp::view)
+        .subscription(GoGuiApp::subscription)
+        .window(window_settings)
+        .title("Go GUI - Professional Baduk / Weiqi Desktop")
+        .run()
 }

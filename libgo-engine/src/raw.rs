@@ -6,6 +6,12 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
 use crate::config::{EngineConfig, StderrMode};
 use crate::error::EngineError;
 
@@ -48,6 +54,9 @@ impl RawEngine {
                 cmd.stderr(Stdio::piped());
             }
         }
+
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
 
         let mut child = cmd.spawn().map_err(|err| EngineError::SpawnFailed {
             path: config.executable.to_string_lossy().to_string(),
