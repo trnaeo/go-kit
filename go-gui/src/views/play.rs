@@ -1,19 +1,16 @@
 use go_board_widget::{
     BoardCache, BoardData, BoardTheme, BoardWidget, Point, StoneColor, StoneRenderStyle,
 };
-use iced::widget::{
-    button, column, container, row, scrollable, space, text,
-};
+use iced::widget::{button, column, container, row, scrollable, space, text};
 use iced::{Alignment, Element, Length};
 
 use crate::config::{AppConfig, AppearanceConfig};
 use crate::engine::{EngineManager, EngineSlot};
-use crate::game::{build_move_history, ActiveGame, ScoreSummary};
+use crate::game::{ActiveGame, ScoreSummary, build_move_history};
 use crate::messages::{Message, PlayTab};
 use crate::styles::{
-    card_container, danger_button, primary_button, secondary_button,
-    surface_container, ACCENT_BLUE, ACCENT_GOLD, ACCENT_GREEN, ACCENT_RED, TEXT_MUTED,
-    TEXT_PRIMARY,
+    ACCENT_BLUE, ACCENT_GOLD, ACCENT_GREEN, ACCENT_RED, TEXT_MUTED, TEXT_PRIMARY, card_container,
+    danger_button, primary_button, secondary_button, surface_container,
 };
 
 /// Identifies the calculation engine used for territory scoring / estimation.
@@ -91,11 +88,12 @@ pub fn view_play<'a>(
     state: &'a PlayState,
 ) -> Element<'a, Message> {
     // 1. Left Sidebar Panel (Live Score Estimation + Vertical Winrate Gauge if enabled)
-    let left_panel_opt = if config.appearance.show_score_estimation || config.appearance.show_winrate_gauge {
-        Some(view_play_left_panel(state, &config.appearance))
-    } else {
-        None
-    };
+    let left_panel_opt =
+        if config.appearance.show_score_estimation || config.appearance.show_winrate_gauge {
+            Some(view_play_left_panel(state, &config.appearance))
+        } else {
+            None
+        };
 
     // 2. Board Widget Canvas
     let board_element = BoardWidget::new(board_data)
@@ -199,7 +197,11 @@ fn view_play_left_panel<'a>(
     state: &'a PlayState,
     appearance: &'a AppearanceConfig,
 ) -> Element<'a, Message> {
-    let mut left_col = column![].spacing(2).padding(4).width(Length::Fixed(88.0)).height(Length::Fill);
+    let mut left_col = column![]
+        .spacing(2)
+        .padding(4)
+        .width(Length::Fixed(88.0))
+        .height(Length::Fill);
 
     // 1. Live Score Estimation Card (Felső rész)
     if appearance.show_score_estimation {
@@ -226,27 +228,43 @@ fn view_play_left_panel<'a>(
 
         let score_card = container(
             column![
-                text("Score Est.").size(10).style(|_| text::Style { color: Some(TEXT_MUTED) }),
-                container(
-                    text(source_tag).size(9).style(|_| text::Style { color: Some(ACCENT_BLUE) }),
-                )
+                text("Score Est.").size(10).style(|_| text::Style {
+                    color: Some(TEXT_MUTED)
+                }),
+                container(text(source_tag).size(9).style(|_| text::Style {
+                    color: Some(ACCENT_BLUE)
+                }),)
                 .padding([1, 4])
                 .style(surface_container),
                 space().height(2.0),
                 row![
-                    text("Raw:").size(10).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                    text("Raw:").size(10).style(|_| text::Style {
+                        color: Some(TEXT_MUTED)
+                    }),
                     space().width(Length::Fill),
-                    text(raw_diff_str).size(10).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+                    text(raw_diff_str).size(10).style(|_| text::Style {
+                        color: Some(TEXT_PRIMARY)
+                    }),
                 ],
                 row![
-                    text("Komi:").size(10).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                    text("Komi:").size(10).style(|_| text::Style {
+                        color: Some(TEXT_MUTED)
+                    }),
                     space().width(Length::Fill),
-                    text(format!("{:.1}", state.live_komi)).size(10).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                    text(format!("{:.1}", state.live_komi))
+                        .size(10)
+                        .style(|_| text::Style {
+                            color: Some(TEXT_MUTED)
+                        }),
                 ],
                 row![
-                    text("Net:").size(11).style(|_| text::Style { color: Some(ACCENT_GOLD) }),
+                    text("Net:").size(11).style(|_| text::Style {
+                        color: Some(ACCENT_GOLD)
+                    }),
                     space().width(Length::Fill),
-                    text(net_lead_str).size(11).style(|_| text::Style { color: Some(ACCENT_GOLD) }),
+                    text(net_lead_str).size(11).style(|_| text::Style {
+                        color: Some(ACCENT_GOLD)
+                    }),
                 ],
             ]
             .spacing(2)
@@ -306,25 +324,39 @@ fn view_play_left_panel<'a>(
         .width(Length::Fixed(24.0))
         .height(Length::Fill)
         .style(|_| container::Style {
-            border: iced::border::rounded(3).width(1.0).color(iced::Color::from_rgba(0.0, 0.0, 0.0, 0.4)),
+            border: iced::border::rounded(3)
+                .width(1.0)
+                .color(iced::Color::from_rgba(0.0, 0.0, 0.0, 0.4)),
             ..Default::default()
         });
 
         let est_badge = if state.is_winrate_estimated {
-            text("[Est.]").size(9).style(|_| text::Style { color: Some(TEXT_MUTED) })
+            text("[Est.]").size(9).style(|_| text::Style {
+                color: Some(TEXT_MUTED),
+            })
         } else {
-            text("[AI]").size(9).style(|_| text::Style { color: Some(ACCENT_GREEN) })
+            text("[AI]").size(9).style(|_| text::Style {
+                color: Some(ACCENT_GREEN),
+            })
         };
 
         let gauge_col = column![
-            text("Winrate").size(10).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+            text("Winrate").size(10).style(|_| text::Style {
+                color: Some(TEXT_MUTED)
+            }),
             est_badge,
             space().height(2.0),
-            text(w_pct_str).size(10).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+            text(w_pct_str).size(10).style(|_| text::Style {
+                color: Some(TEXT_PRIMARY)
+            }),
             space().height(2.0),
-            container(bar_visual).height(Length::Fill).align_x(Alignment::Center),
+            container(bar_visual)
+                .height(Length::Fill)
+                .align_x(Alignment::Center),
             space().height(2.0),
-            text(b_pct_str).size(10).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+            text(b_pct_str).size(10).style(|_| text::Style {
+                color: Some(TEXT_PRIMARY)
+            }),
         ]
         .spacing(1)
         .align_x(Alignment::Center)
@@ -334,9 +366,7 @@ fn view_play_left_panel<'a>(
         left_col = left_col.push(gauge_col);
     }
 
-    container(left_col)
-        .style(card_container)
-        .into()
+    container(left_col).style(card_container).into()
 }
 
 fn view_scoring_infobar<'a>(state: &'a PlayState) -> Element<'a, Message> {
@@ -344,29 +374,29 @@ fn view_scoring_infobar<'a>(state: &'a PlayState) -> Element<'a, Message> {
     let dead_count = state.dead_stones.len();
 
     let content = row![
-        container(
-            text("🟡 SCORING PHASE")
-                .size(12)
-                .style(|_| text::Style { color: Some(ACCENT_GOLD) }),
-        )
+        container(text("🟡 SCORING PHASE").size(12).style(|_| text::Style {
+            color: Some(ACCENT_GOLD)
+        }),)
         .padding([2, 6])
         .style(surface_container),
         text("Click stones to toggle Dead/Alive.")
             .size(12)
-            .style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+            .style(|_| text::Style {
+                color: Some(TEXT_PRIMARY)
+            }),
         if dead_count > 0 {
             text(format!("(Dead stones marked: {dead_count})"))
                 .size(12)
-                .style(|_| text::Style { color: Some(ACCENT_RED) })
+                .style(|_| text::Style {
+                    color: Some(ACCENT_RED),
+                })
         } else {
             text("")
         },
         space().width(Length::Fill),
-        container(
-            text(source_text)
-                .size(11)
-                .style(|_| text::Style { color: Some(ACCENT_BLUE) }),
-        )
+        container(text(source_text).size(11).style(|_| text::Style {
+            color: Some(ACCENT_BLUE)
+        }),)
         .padding([2, 6])
         .style(surface_container),
     ]
@@ -382,10 +412,16 @@ fn view_scoring_infobar<'a>(state: &'a PlayState) -> Element<'a, Message> {
 
 fn view_scoring_panel<'a>(state: &'a PlayState) -> Element<'a, Message> {
     let title = row![
-        text("Game Scoring").size(15).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+        text("Game Scoring").size(15).style(|_| text::Style {
+            color: Some(TEXT_PRIMARY)
+        }),
         space().width(Length::Fill),
         container(
-            text(state.scoring_source.label()).size(11).style(|_| text::Style { color: Some(ACCENT_BLUE) }),
+            text(state.scoring_source.label())
+                .size(11)
+                .style(|_| text::Style {
+                    color: Some(ACCENT_BLUE)
+                }),
         )
         .padding([2, 6])
         .style(surface_container),
@@ -400,11 +436,9 @@ fn view_scoring_panel<'a>(state: &'a PlayState) -> Element<'a, Message> {
         };
 
         column![
-            container(
-                text(winner_str)
-                    .size(15)
-                    .style(|_| text::Style { color: Some(ACCENT_GOLD) })
-            )
+            container(text(winner_str).size(15).style(|_| text::Style {
+                color: Some(ACCENT_GOLD)
+            }))
             .padding([6, 10])
             .width(Length::Fill)
             .align_x(Alignment::Center)
@@ -412,32 +446,58 @@ fn view_scoring_panel<'a>(state: &'a PlayState) -> Element<'a, Message> {
             space().height(4.0),
             // Black breakdown
             row![
-                text("● Black:").size(13).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+                text("● Black:").size(13).style(|_| text::Style {
+                    color: Some(TEXT_PRIMARY)
+                }),
                 space().width(Length::Fill),
-                text(format!("{:.1} pts", score.black_total)).size(13).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+                text(format!("{:.1} pts", score.black_total))
+                    .size(13)
+                    .style(|_| text::Style {
+                        color: Some(TEXT_PRIMARY)
+                    }),
             ],
             row![
-                text(format!("  (Terr: {}, Caps: {})", score.black_territory, score.black_prisoners))
-                    .size(11)
-                    .style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                text(format!(
+                    "  (Terr: {}, Caps: {})",
+                    score.black_territory, score.black_prisoners
+                ))
+                .size(11)
+                .style(|_| text::Style {
+                    color: Some(TEXT_MUTED)
+                }),
             ],
             space().height(2.0),
             // White breakdown
             row![
-                text("○ White:").size(13).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+                text("○ White:").size(13).style(|_| text::Style {
+                    color: Some(TEXT_PRIMARY)
+                }),
                 space().width(Length::Fill),
-                text(format!("{:.1} pts", score.white_total)).size(13).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+                text(format!("{:.1} pts", score.white_total))
+                    .size(13)
+                    .style(|_| text::Style {
+                        color: Some(TEXT_PRIMARY)
+                    }),
             ],
             row![
-                text(format!("  (Terr: {}, Caps: {}, Komi: {:.1})", score.white_territory, score.white_prisoners, score.komi))
-                    .size(11)
-                    .style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                text(format!(
+                    "  (Terr: {}, Caps: {}, Komi: {:.1})",
+                    score.white_territory, score.white_prisoners, score.komi
+                ))
+                .size(11)
+                .style(|_| text::Style {
+                    color: Some(TEXT_MUTED)
+                }),
             ],
         ]
         .spacing(3)
     } else {
         column![
-            text("Calculating score...").size(13).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+            text("Calculating score...")
+                .size(13)
+                .style(|_| text::Style {
+                    color: Some(TEXT_MUTED)
+                }),
         ]
     };
 
@@ -447,7 +507,11 @@ fn view_scoring_panel<'a>(state: &'a PlayState) -> Element<'a, Message> {
         .style(primary_button)
         .on_press(Message::AcceptGameScore);
 
-    let terr_toggle_label = if state.show_territory { "Hide Territories" } else { "Show Territories" };
+    let terr_toggle_label = if state.show_territory {
+        "Hide Territories"
+    } else {
+        "Show Territories"
+    };
     let terr_toggle_btn = button(text(terr_toggle_label).size(12))
         .padding([6, 12])
         .width(Length::Fill)
@@ -465,10 +529,14 @@ fn view_scoring_panel<'a>(state: &'a PlayState) -> Element<'a, Message> {
         space().height(6.0),
         score_card,
         space().height(10.0),
-        text("Mark Dead Stones:").size(12).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+        text("Mark Dead Stones:").size(12).style(|_| text::Style {
+            color: Some(TEXT_MUTED)
+        }),
         text("Click any dead group on the board to mark it as dead and re-evaluate territory.")
             .size(11)
-            .style(|_| text::Style { color: Some(TEXT_MUTED) }),
+            .style(|_| text::Style {
+                color: Some(TEXT_MUTED)
+            }),
         space().height(Length::Fill),
         accept_btn,
         terr_toggle_btn,
@@ -521,14 +589,10 @@ fn view_play_sidebar<'a>(
     };
 
     container(
-        column![
-            tab_header,
-            space().height(6.0),
-            tab_content,
-        ]
-        .spacing(4)
-        .width(Length::Fill)
-        .height(Length::Fill),
+        column![tab_header, space().height(6.0), tab_content,]
+            .spacing(4)
+            .width(Length::Fill)
+            .height(Length::Fill),
     )
     .padding(10)
     .width(panel_width)
@@ -563,15 +627,9 @@ fn view_move_history<'a>(game: &'a ActiveGame) -> Element<'a, Message> {
 
         let move_label = format!("{}. {} {}", entry.move_number, color_icon, entry.move_text);
 
-        let item_btn = button(
-            text(move_label).size(13).style(move |_| text::Style {
-                color: Some(if is_active {
-                    TEXT_PRIMARY
-                } else {
-                    TEXT_MUTED
-                }),
-            }),
-        )
+        let item_btn = button(text(move_label).size(13).style(move |_| text::Style {
+            color: Some(if is_active { TEXT_PRIMARY } else { TEXT_MUTED }),
+        }))
         .padding([4, 8])
         .width(Length::Fill)
         .style(secondary_button(is_active))

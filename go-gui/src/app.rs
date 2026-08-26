@@ -1467,6 +1467,31 @@ impl GoGuiApp {
         }
     }
 
+    fn forward_node_move_to_engine(&mut self, slot: EngineSlot, node_id: NodeId) {
+        let board_size = self.game.board_size();
+        if let Some(node) = self.game.tree().get_node(node_id) {
+            if let Some(mv_str) = node.get_property_str(&PropertyKey::B) {
+                if mv_str.is_empty() || (mv_str == "tt" && board_size <= 19) {
+                    let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::Black, libgo_gtp::Vertex::Pass));
+                } else if let Ok(core_pt) = CorePoint::from_sgf(mv_str) {
+                    let widget_pt = core_to_widget(core_pt);
+                    if let Some(vertex) = widget_to_gtp(widget_pt, board_size) {
+                        let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::Black, vertex));
+                    }
+                }
+            } else if let Some(mv_str) = node.get_property_str(&PropertyKey::W) {
+                if mv_str.is_empty() || (mv_str == "tt" && board_size <= 19) {
+                    let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::White, libgo_gtp::Vertex::Pass));
+                } else if let Ok(core_pt) = CorePoint::from_sgf(mv_str) {
+                    let widget_pt = core_to_widget(core_pt);
+                    if let Some(vertex) = widget_to_gtp(widget_pt, board_size) {
+                        let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::White, vertex));
+                    }
+                }
+            }
+        }
+    }
+
     /// Forwards a move to all running engine slots except the source engine that generated it.
     fn forward_move_to_engines(&mut self, source_slot: Option<EngineSlot>, color: StoneColor, vertex: libgo_gtp::Vertex) {
         let gtp_color = stone_color_to_gtp(color);
@@ -1884,6 +1909,7 @@ impl GoGuiApp {
             .unwrap_or_else(|| "KataGo (Default)".to_string());
 
         if self.analysis_tracker.is_batch_active() {
+            let prev_node_id = self.analysis_tracker.current_batch_task().map(|t| t.node_id);
             let (is_finished, progress) = self.analysis_tracker.process_batch_response(
                 self.game.tree_mut(),
                 &info,
@@ -1895,7 +1921,16 @@ impl GoGuiApp {
 
             if is_finished {
                 if let Some(next_task) = self.analysis_tracker.next_batch_task() {
-                    self.sync_engine_slot_to_node(EngineSlot::General, next_task.node_id);
+                    let is_direct_child = prev_node_id.is_some_and(|prev_id| {
+                        self.game.tree().get_node(next_task.node_id).and_then(|n| n.parent) == Some(prev_id)
+                    });
+
+                    if is_direct_child {
+                        self.forward_node_move_to_engine(EngineSlot::General, next_task.node_id);
+                    } else {
+                        self.sync_engine_slot_to_node(EngineSlot::General, next_task.node_id);
+                    }
+
                     let color_str = if next_task.color_to_analyze == StoneColor::Black { "B" } else { "W" };
                     let _ = self.engine_mgr.send_slot_raw(
                         EngineSlot::General,

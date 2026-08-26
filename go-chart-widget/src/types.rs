@@ -233,7 +233,10 @@ impl ChartData {
 
     /// Extracts evaluation data for the branch passing through `target_node`.
     #[cfg(feature = "libgo-core")]
-    pub fn from_node_branch(tree: &libgo_core::tree::GameTree, target_node: libgo_core::tree::NodeId) -> Self {
+    pub fn from_node_branch(
+        tree: &libgo_core::tree::GameTree,
+        target_node: libgo_core::tree::NodeId,
+    ) -> Self {
         let mut path_nodes: Vec<libgo_core::tree::NodeId> = Vec::new();
 
         // 1. Collect path from root down to target_node
@@ -259,8 +262,12 @@ impl ChartData {
 
         for node_id in path_nodes {
             if let Some(node) = tree.get_node(node_id) {
-                let is_move = node.get_property(&libgo_core::tree::PropertyKey::B).is_some()
-                    || node.get_property(&libgo_core::tree::PropertyKey::W).is_some();
+                let is_move = node
+                    .get_property(&libgo_core::tree::PropertyKey::B)
+                    .is_some()
+                    || node
+                        .get_property(&libgo_core::tree::PropertyKey::W)
+                        .is_some();
 
                 if is_move {
                     move_num += 1;
@@ -276,7 +283,8 @@ impl ChartData {
                     winrate = Some((val / 100.0).clamp(0.0, 1.0));
                 }
 
-                if let Some(sb_str) = node.get_property_str(&libgo_core::tree::PropertyKey::ScoreLead)
+                if let Some(sb_str) =
+                    node.get_property_str(&libgo_core::tree::PropertyKey::ScoreLead)
                     && let Ok(val) = sb_str.parse::<f32>()
                 {
                     score_lead = Some(val);
@@ -321,24 +329,48 @@ mod tests {
         // Root -> M1 -> M2 (Mainline)
         let m1 = tree.add_child(tree.root);
         tree.nodes[m1.0].set_property(PropertyKey::B, PropertyValue::Single("dd".to_string()));
-        tree.nodes[m1.0].set_property(PropertyKey::Winrate, PropertyValue::Single("55.0".to_string()));
-        tree.nodes[m1.0].set_property(PropertyKey::ScoreLead, PropertyValue::Single("1.5".to_string()));
+        tree.nodes[m1.0].set_property(
+            PropertyKey::Winrate,
+            PropertyValue::Single("55.0".to_string()),
+        );
+        tree.nodes[m1.0].set_property(
+            PropertyKey::ScoreLead,
+            PropertyValue::Single("1.5".to_string()),
+        );
 
         let m2 = tree.add_child(m1);
         tree.nodes[m2.0].set_property(PropertyKey::W, PropertyValue::Single("pd".to_string()));
-        tree.nodes[m2.0].set_property(PropertyKey::Winrate, PropertyValue::Single("48.0".to_string()));
-        tree.nodes[m2.0].set_property(PropertyKey::ScoreLead, PropertyValue::Single("-0.5".to_string()));
+        tree.nodes[m2.0].set_property(
+            PropertyKey::Winrate,
+            PropertyValue::Single("48.0".to_string()),
+        );
+        tree.nodes[m2.0].set_property(
+            PropertyKey::ScoreLead,
+            PropertyValue::Single("-0.5".to_string()),
+        );
 
         // Branch from M1: Var1 -> Var2
         let v1 = tree.add_child(m1);
         tree.nodes[v1.0].set_property(PropertyKey::W, PropertyValue::Single("dp".to_string()));
-        tree.nodes[v1.0].set_property(PropertyKey::Winrate, PropertyValue::Single("70.0".to_string()));
-        tree.nodes[v1.0].set_property(PropertyKey::ScoreLead, PropertyValue::Single("4.0".to_string()));
+        tree.nodes[v1.0].set_property(
+            PropertyKey::Winrate,
+            PropertyValue::Single("70.0".to_string()),
+        );
+        tree.nodes[v1.0].set_property(
+            PropertyKey::ScoreLead,
+            PropertyValue::Single("4.0".to_string()),
+        );
 
         let v2 = tree.add_child(v1);
         tree.nodes[v2.0].set_property(PropertyKey::B, PropertyValue::Single("pp".to_string()));
-        tree.nodes[v2.0].set_property(PropertyKey::Winrate, PropertyValue::Single("85.0".to_string()));
-        tree.nodes[v2.0].set_property(PropertyKey::ScoreLead, PropertyValue::Single("8.5".to_string()));
+        tree.nodes[v2.0].set_property(
+            PropertyKey::Winrate,
+            PropertyValue::Single("85.0".to_string()),
+        );
+        tree.nodes[v2.0].set_property(
+            PropertyKey::ScoreLead,
+            PropertyValue::Single("8.5".to_string()),
+        );
 
         // 1. When current is root or on mainline (e.g. M2):
         tree.set_current(m2);
