@@ -2,7 +2,7 @@ use std::fs;
 use std::time::Duration;
 
 use go_board_widget::{
-    BoardCache, BoardData, BoardEvent, FreehandShape, HeatmapPoint, Marker, Point, StoneColor,
+    BoardCache, BoardData, BoardEvent, FreehandShape, Marker, Point, StoneColor,
 };
 use iced::widget::{column, container, row, text};
 use iced::{Element, Length, Subscription, Task};
@@ -12,7 +12,10 @@ use libgo_core::tree::{NodeId, PropertyKey, PropertyValue};
 use libgo_engine::{GtpCommand, GtpResponse};
 
 use crate::config::{load_config, save_config, AppConfig, EngineProfile};
-use crate::engine::{engine_subscription, test_engine_connection, EngineManager, EngineSlot, EngineStatus};
+use crate::engine::{
+    engine_subscription, test_engine_connection, AnalysisTracker, EngineManager, EngineSlot,
+    EngineStatus,
+};
 use crate::game::{ActiveGame, PlayerController, PlayerInfo};
 use crate::messages::{AppMode, ConfigCategory, EditTool, Message};
 use crate::styles::{card_container, dark_window_container, TEXT_PRIMARY};
@@ -21,12 +24,6 @@ use crate::util::file_dialog::{pick_engine_executable, pick_sgf_open, pick_sgf_s
 use crate::views::{
     view_config, view_edit, view_header, view_play, ConfigState, EditState, PlayState,
 };
-
-#[derive(Debug, Clone, Copy)]
-struct InFlightAnalysis {
-    node_id: NodeId,
-    color: StoneColor,
-}
 
 /// Central state of the `go-gui` application following the Elm Architecture.
 pub struct GoGuiApp {
@@ -42,9 +39,7 @@ pub struct GoGuiApp {
     hover_point: Option<Point>,
     toast_message: Option<String>,
     is_bot_match_running: bool,
-    latest_analysis: Option<libgo_gtp::AnalysisInfo>,
-    analysis_queue: std::collections::VecDeque<InFlightAnalysis>,
-    last_analysis_context: Option<(NodeId, StoneColor)>,
+    analysis_tracker: AnalysisTracker,
     last_clock_tick: Option<std::time::Instant>,
 }
 
@@ -85,13 +80,12 @@ impl Default for GoGuiApp {
             hover_point: None,
             toast_message: None,
             is_bot_match_running: false,
-            latest_analysis: None,
-            analysis_queue: std::collections::VecDeque::new(),
-            last_analysis_context: None,
+            analysis_tracker: AnalysisTracker::default(),
             last_clock_tick: None,
         };
         app.engine_mgr.set_debug_logging(app.config.system.debug_gtp_logging);
         app.update_live_evaluation();
+        app.edit_state.chart_data = go_chart_widget::ChartData::from_game_tree(app.game.tree());
         app
     }
 }
@@ -365,7 +359,7 @@ impl GoGuiApp {
                         let _ = self.engine_mgr.send_slot_raw(EngineSlot::General, "\n");
                     }
                     self.board_data.heatmap.clear();
-                    self.latest_analysis = None;
+                    self.analysis_tracker.clear();
                     self.set_toast("AI Continuous Analysis paused.".to_string());
                 }
                 Task::none()
@@ -1475,7 +1469,7 @@ impl GoGuiApp {
 
         if !self.engine_mgr.is_continuous_analyzing() {
             self.board_data.heatmap.clear();
-            self.latest_analysis = None;
+            self.analysis_tracker.clear();
             new_data.heatmap.clear();
         } else {
             new_data.heatmap = self.board_data.heatmap.clone();
@@ -1502,25 +1496,13 @@ impl GoGuiApp {
                     // Hide scoring territory markers during active gameplay unless ownership heatmap is on
                     new_data.markers.retain(|(_, m)| !matches!(m, Marker::Territory(_)));
                     if self.play_state.show_ownership_heatmap && self.engine_mgr.is_continuous_analyzing() {
-                        if let Some(ref analysis) = self.latest_analysis {
-                            if let Some(ownership) = analysis.ownership() {
-                                let sz = self.game.board_size() as usize;
-                                for y in 0..sz {
-                                    for x in 0..sz {
-                                        let idx = y * sz + x;
-                                        if let Some(&val) = ownership.get(idx) {
-                                            let pt = Point::new(x as u8, (sz - 1 - y) as u8);
-                                            if new_data.stone_at(pt).is_none() {
-                                                if val > 0.15 {
-                                                    new_data.markers.push((pt, Marker::Territory(StoneColor::Black)));
-                                                } else if val < -0.15 {
-                                                    new_data.markers.push((pt, Marker::Territory(StoneColor::White)));
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        if let Some(analysis) = self.analysis_tracker.latest_analysis() {
+                            let territory_markers = AnalysisTracker::extract_ownership_markers(
+                                analysis,
+                                self.game.board_size(),
+                                |pt| new_data.stone_at(pt).is_some(),
+                            );
+                            new_data.markers.extend(territory_markers);
                         }
                     }
                 }
@@ -1538,25 +1520,13 @@ impl GoGuiApp {
                 } else {
                     new_data.markers.retain(|(_, m)| !matches!(m, Marker::Territory(_)));
                     if self.edit_state.show_ownership_heatmap && self.engine_mgr.is_continuous_analyzing() {
-                        if let Some(ref analysis) = self.latest_analysis {
-                            if let Some(ownership) = analysis.ownership() {
-                                let sz = self.game.board_size() as usize;
-                                for y in 0..sz {
-                                    for x in 0..sz {
-                                        let idx = y * sz + x;
-                                        if let Some(&val) = ownership.get(idx) {
-                                            let pt = Point::new(x as u8, (sz - 1 - y) as u8);
-                                            if new_data.stone_at(pt).is_none() {
-                                                if val > 0.15 {
-                                                    new_data.markers.push((pt, Marker::Territory(StoneColor::Black)));
-                                                } else if val < -0.15 {
-                                                    new_data.markers.push((pt, Marker::Territory(StoneColor::White)));
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        if let Some(analysis) = self.analysis_tracker.latest_analysis() {
+                            let territory_markers = AnalysisTracker::extract_ownership_markers(
+                                analysis,
+                                self.game.board_size(),
+                                |pt| new_data.stone_at(pt).is_some(),
+                            );
+                            new_data.markers.extend(territory_markers);
                         }
                     }
                 }
@@ -1566,9 +1536,7 @@ impl GoGuiApp {
 
         self.board_data = new_data;
         self.update_hover_preview();
-        if self.mode == AppMode::Play {
-            self.record_move_evaluation_if_needed();
-        }
+        self.record_move_evaluation_if_needed();
         self.update_live_evaluation();
         self.edit_state.chart_data = go_chart_widget::ChartData::from_game_tree(self.game.tree());
         self.edit_state.chart_cache.clear();
@@ -1584,13 +1552,7 @@ impl GoGuiApp {
             return;
         }
 
-        // If an AI engine is currently active/running, do not stamp internal engine fallback immediately;
-        // let the AI engine analysis update the node asynchronously.
-        if self.engine_mgr.is_any_running() {
-            return;
-        }
-
-        // Only evaluate internal score fallback if no AI engine evaluation has already been written
+        // Only evaluate internal score fallback if no evaluation has already been written
         if cur_node.get_property(&PropertyKey::Winrate).is_none()
             && self.config.system.record_internal_score_if_no_ai
         {
@@ -1611,7 +1573,7 @@ impl GoGuiApp {
         let komi = self.game.komi();
         self.play_state.live_komi = komi;
 
-        // 1. Check if AI engine analysis exists on current node
+        // 1. Check if evaluation analysis exists on current node
         let ai_winrate = cur_node
             .get_property_str(&PropertyKey::Winrate)
             .and_then(|w| w.parse::<f32>().ok());
@@ -1622,7 +1584,6 @@ impl GoGuiApp {
         if let Some(wr) = ai_winrate {
             let wr_ratio = wr / 100.0;
             self.play_state.live_winrate_black = Some(wr_ratio.clamp(0.0, 1.0));
-            self.play_state.is_winrate_estimated = false;
 
             if let Some(lead) = ai_score_lead {
                 self.play_state.live_net_lead = lead;
@@ -1642,11 +1603,18 @@ impl GoGuiApp {
                         .active_engine_index
                         .and_then(|idx| self.config.engines.get(idx))
                         .map(|p| p.name.clone())
-                        .unwrap_or_else(|| "KataGo".to_string())
+                        .unwrap_or_else(|| "Internal Engine".to_string())
                 });
-            self.play_state.live_score_source = crate::views::play::ScoringSource::AiEngine(engine_name);
+
+            if engine_name == "Internal Engine" {
+                self.play_state.is_winrate_estimated = true;
+                self.play_state.live_score_source = crate::views::play::ScoringSource::InternalEngine;
+            } else {
+                self.play_state.is_winrate_estimated = false;
+                self.play_state.live_score_source = crate::views::play::ScoringSource::AiEngine(engine_name);
+            }
         } else {
-            // 2. Fallback to internal scoring evaluation
+            // 2. Fallback to live board position estimation
             let score = self.game.score_position(&[]);
             let raw_diff = (score.black_territory + score.black_prisoners) as f32
                 - (score.white_territory + score.white_prisoners) as f32;
@@ -1674,7 +1642,7 @@ impl GoGuiApp {
 
         if let Some(point) = self.hover_point {
             // Check if hovered point is a candidate move with PV sequence
-            if show_pv && let Some(ref analysis) = self.latest_analysis {
+            if show_pv && let Some(analysis) = self.analysis_tracker.latest_analysis() {
                 let board_size = self.game.board_size();
                 for m in &analysis.moves {
                     if let Some(cand_pt) = gtp_to_widget(&m.move_vertex, board_size) {
@@ -1744,13 +1712,7 @@ impl GoGuiApp {
                 let color_str = if color == StoneColor::Black { "B" } else { "W" };
                 let current_node = self.game.tree().current;
                 
-                self.analysis_queue.push_back(InFlightAnalysis {
-                    node_id: current_node,
-                    color,
-                });
-                if self.analysis_queue.len() > 8 {
-                    self.analysis_queue.pop_front();
-                }
+                self.analysis_tracker.register_request(current_node, color);
 
                 let _ = self.engine_mgr.send_slot_raw(
                     slot,
@@ -1763,13 +1725,17 @@ impl GoGuiApp {
     fn handle_ai_analysis(&mut self, info: libgo_gtp::AnalysisInfo) {
         if !self.engine_mgr.is_continuous_analyzing() {
             self.board_data.heatmap.clear();
-            self.latest_analysis = None;
+            self.analysis_tracker.clear();
             return;
         }
 
-        self.latest_analysis = Some(info.clone());
+        let context = self.analysis_tracker.correlate_response(
+            &info,
+            self.game.tree().current,
+            self.game.current_turn(),
+        );
+
         let board_size = self.game.board_size();
-        let max_visits = info.moves.iter().map(|m| m.visits).max().unwrap_or(1) as f32;
 
         let show_candidates = match self.mode {
             AppMode::Play => self.play_state.show_candidate_moves,
@@ -1777,25 +1743,11 @@ impl GoGuiApp {
             AppMode::Config => false,
         };
 
-        let mut heatmap = Vec::new();
-        if show_candidates {
-            for m in &info.moves {
-                if let Some(widget_pt) = gtp_to_widget(&m.move_vertex, board_size) {
-                    let ratio = if max_visits > 0.0 {
-                        (m.visits as f32 / max_visits).clamp(0.0, 1.0)
-                    } else {
-                        0.5
-                    };
-                    let mut pt = HeatmapPoint::new(m.winrate as f32, m.visits as u32, ratio);
-                    if let Some(lead) = m.score_lead {
-                        pt = pt.with_score_lead(lead as f32);
-                    }
-                    heatmap.push((widget_pt, pt));
-                }
-            }
-        }
-
-        self.board_data.heatmap = heatmap;
+        self.board_data.heatmap = if show_candidates {
+            AnalysisTracker::extract_candidate_heatmap(&info, board_size)
+        } else {
+            Vec::new()
+        };
 
         let show_ownership = match self.mode {
             AppMode::Play => self.play_state.show_ownership_heatmap,
@@ -1805,87 +1757,28 @@ impl GoGuiApp {
 
         if show_ownership {
             self.board_data.markers.retain(|(_, m)| !matches!(m, Marker::Territory(_)));
-            if let Some(ownership) = info.ownership() {
-                let sz = board_size as usize;
-                for y in 0..sz {
-                    for x in 0..sz {
-                        let idx = y * sz + x;
-                        if let Some(&val) = ownership.get(idx) {
-                            let pt = Point::new(x as u8, (sz - 1 - y) as u8);
-                            if self.board_data.stone_at(pt).is_none() {
-                                if val > 0.15 {
-                                    self.board_data.markers.push((pt, Marker::Territory(StoneColor::Black)));
-                                } else if val < -0.15 {
-                                    self.board_data.markers.push((pt, Marker::Territory(StoneColor::White)));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            let territory_markers = AnalysisTracker::extract_ownership_markers(
+                &info,
+                board_size,
+                |pt| self.board_data.stone_at(pt).is_some(),
+            );
+            self.board_data.markers.extend(territory_markers);
         }
 
-        // Update target node properties if best move exists
-        if let Some(best) = info.best_move() {
-            // 1. Determine which in-flight request this analysis belongs to:
-            let (target_node_id, analyzed_color) = if let Some(reported_color) = info.current_player() {
-                let target_color = match reported_color {
-                    libgo_gtp::Color::Black => StoneColor::Black,
-                    libgo_gtp::Color::White => StoneColor::White,
-                };
-                
-                // Find the OLDEST request in the queue that matches the reported color
-                if let Some(pos) = self.analysis_queue.iter().position(|req| req.color == target_color) {
-                    let in_flight = self.analysis_queue[pos];
-                    // We found a match. Any older requests in the queue were aborted by KataGo
-                    // before producing a full evaluation, so we can purge them.
-                    self.analysis_queue.drain(0..=pos);
-                    
-                    let context = (in_flight.node_id, in_flight.color);
-                    self.last_analysis_context = Some(context);
-                    context
-                } else {
-                    let context = (self.game.tree().current, target_color);
-                    self.last_analysis_context = Some(context);
-                    context
-                }
-            } else if let Some(context) = self.last_analysis_context {
-                // If there's no rootInfo (e.g. intermediate update), use the last identified context
-                // rather than blindly taking the newest request from the queue.
-                context
-            } else {
-                (self.game.tree().current, self.game.current_turn())
-            };
+        let engine_name = self
+            .config
+            .active_engine_index
+            .and_then(|idx| self.config.engines.get(idx))
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "KataGo".to_string());
 
-            // 2. Normalize to Black's perspective:
-            // - If analyzed for White (kata-analyze W): KataGo reports White's winrate W,
-            //   so Black's winrate is (1.0 - W) and score lead is -lead.
-            // - If analyzed for Black (kata-analyze B): KataGo reports Black's winrate B,
-            //   so Black's winrate is B and score lead is +lead.
-            let (wr_black, lead_black) = if analyzed_color == StoneColor::White {
-                ((1.0 - best.winrate).clamp(0.0, 1.0), best.score_lead.map(|l| -l))
-            } else {
-                (best.winrate.clamp(0.0, 1.0), best.score_lead)
-            };
-
-            let winrate_pct = format!("{:.1}", wr_black * 100.0);
-            let visits_str = best.visits.to_string();
-            let engine_name = self
-                .config
-                .active_engine_index
-                .and_then(|idx| self.config.engines.get(idx))
-                .map(|p| p.name.clone())
-                .unwrap_or_else(|| "KataGo".to_string());
-
-            if let Some(target_node) = self.game.tree_mut().get_node_mut(target_node_id) {
-                target_node.set_property(PropertyKey::Winrate, PropertyValue::Single(winrate_pct));
-                target_node.set_property(PropertyKey::Visits, PropertyValue::Single(visits_str));
-                if let Some(lead) = lead_black {
-                    target_node.set_property(PropertyKey::ScoreLead, PropertyValue::Single(format!("{lead:+.1}")));
-                }
-                target_node.set_property(PropertyKey::Custom("AI_ENGINE".to_string()), PropertyValue::Single(engine_name));
-            }
-
+        if self.analysis_tracker.apply_to_node(
+            self.game.tree_mut(),
+            context.node_id,
+            &info,
+            context.analyzed_color,
+            &engine_name,
+        ) {
             self.edit_state.chart_data = go_chart_widget::ChartData::from_active_branch(self.game.tree());
             self.edit_state.chart_cache.clear();
             self.update_live_evaluation();
