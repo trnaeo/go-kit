@@ -22,6 +22,22 @@ pub struct AnalysisContext {
     pub analyzed_color: StoneColor,
 }
 
+/// Task representing a single node in a batch analysis job.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchTask {
+    pub node_id: NodeId,
+    pub color_to_analyze: StoneColor,
+    pub target_visits: u64,
+}
+
+/// Progress state of an active batch analysis job.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BatchAnalysisProgress {
+    pub current_step: usize,
+    pub total_steps: usize,
+    pub current_node: Option<NodeId>,
+}
+
 /// Tracks asynchronous AI analysis requests and coordinates incoming streaming
 /// responses from external GTP engines (like KataGo / Leela Zero).
 ///
@@ -32,12 +48,19 @@ pub struct AnalysisContext {
 /// 4. Normalizes winrates and score leads consistently to Black's perspective (0.0 .. 1.0, + for Black).
 /// 5. Safely writes normalized AI evaluation properties onto target GameTree nodes.
 /// 6. Extracts board candidate move heatmaps and territory ownership markers.
+/// 7. Manages batch / full-game asynchronous evaluations across the GameTree.
 #[derive(Debug, Clone)]
 pub struct AnalysisTracker {
     queue: VecDeque<InFlightRequest>,
     last_context: Option<AnalysisContext>,
     latest_analysis: Option<AnalysisInfo>,
     max_queue_size: usize,
+    // Batch analysis state
+    batch_tasks: VecDeque<BatchTask>,
+    batch_total: usize,
+    batch_completed: usize,
+    is_batch_active: bool,
+    current_batch_task: Option<BatchTask>,
 }
 
 impl Default for AnalysisTracker {
@@ -54,6 +77,11 @@ impl AnalysisTracker {
             last_context: None,
             latest_analysis: None,
             max_queue_size: max_queue_size.max(4),
+            batch_tasks: VecDeque::new(),
+            batch_total: 0,
+            batch_completed: 0,
+            is_batch_active: false,
+            current_batch_task: None,
         }
     }
 
@@ -155,10 +183,34 @@ impl AnalysisTracker {
         analyzed_color: StoneColor,
         engine_name: &str,
     ) -> bool {
-        if let Some(best) = info.best_move() {
+        let evaluation = if let Some(best) = info.best_move() {
             let (wr_black, lead_black) = Self::normalize_perspective(best, analyzed_color);
+            Some((wr_black, lead_black, best.visits))
+        } else if let Some(ref root) = info.root_info {
+            if let Some(w) = root.winrate {
+                let wr_black = if analyzed_color == StoneColor::Black {
+                    w.clamp(0.0, 1.0)
+                } else {
+                    (1.0 - w).clamp(0.0, 1.0)
+                };
+                let lead_black = root.score_lead.map(|l| {
+                    if analyzed_color == StoneColor::Black {
+                        l
+                    } else {
+                        -l
+                    }
+                });
+                Some((wr_black, lead_black, root.visits.unwrap_or(0)))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if let Some((wr_black, lead_black, visits)) = evaluation {
             let winrate_pct = format!("{:.1}", wr_black * 100.0);
-            let visits_str = best.visits.to_string();
+            let visits_str = visits.to_string();
 
             if let Some(target_node) = tree.get_node_mut(target_node_id) {
                 target_node.set_property(PropertyKey::Winrate, PropertyValue::Single(winrate_pct));
@@ -240,6 +292,141 @@ impl AnalysisTracker {
 
     /// Number of in-flight requests currently queued.
     #[allow(dead_code)]
+    /// Commits the latest available analysis evaluation snapshot permanently onto the specified target node.
+    pub fn commit_current_evaluation(
+        &self,
+        tree: &mut GameTree,
+        target_node_id: NodeId,
+        analyzed_color: StoneColor,
+        engine_name: &str,
+    ) -> bool {
+        if let Some(ref info) = self.latest_analysis {
+            self.apply_to_node(tree, target_node_id, info, analyzed_color, engine_name)
+        } else {
+            false
+        }
+    }
+
+    /// Starts a batch analysis over the active branch in the GameTree.
+    /// Populates the batch task queue with all nodes requiring analysis.
+    pub fn start_batch_analysis(&mut self, tree: &GameTree, target_visits: u64) -> Option<BatchTask> {
+        self.batch_tasks.clear();
+        self.batch_completed = 0;
+
+        // Collect all nodes from root down to current and along the mainline
+        let mut path = Vec::new();
+        let mut curr = Some(tree.root);
+        while let Some(id) = curr {
+            path.push(id);
+            curr = tree.get_node(id).and_then(|n| n.first_child);
+        }
+
+        for &node_id in &path {
+            if let Some(node) = tree.get_node(node_id) {
+                // Determine the player color to analyze for this node
+                let color_to_analyze = if let Some(_b) = node.get_property(&PropertyKey::B) {
+                    StoneColor::White
+                } else if let Some(_w) = node.get_property(&PropertyKey::W) {
+                    StoneColor::Black
+                } else {
+                    StoneColor::Black
+                };
+
+                let needs_analysis = node.get_property(&PropertyKey::Winrate).is_none()
+                    || node
+                        .get_property_str(&PropertyKey::Visits)
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .map(|v| v < target_visits)
+                        .unwrap_or(true);
+
+                if needs_analysis {
+                    self.batch_tasks.push_back(BatchTask {
+                        node_id,
+                        color_to_analyze,
+                        target_visits: target_visits.max(10),
+                    });
+                }
+            }
+        }
+
+        self.batch_total = self.batch_tasks.len();
+        self.is_batch_active = !self.batch_tasks.is_empty();
+        self.current_batch_task = self.batch_tasks.pop_front();
+        self.current_batch_task.clone()
+    }
+
+    /// Returns the currently processing batch task, if any.
+    #[allow(dead_code)]
+    pub fn current_batch_task(&self) -> Option<&BatchTask> {
+        self.current_batch_task.as_ref()
+    }
+
+    /// Advances to the next batch task in the queue.
+    pub fn next_batch_task(&mut self) -> Option<BatchTask> {
+        self.current_batch_task = self.batch_tasks.pop_front();
+        if self.current_batch_task.is_none() {
+            self.is_batch_active = false;
+        }
+        self.current_batch_task.clone()
+    }
+
+    /// Processes an incoming analysis response during batch mode.
+    /// Returns `(true, progress)` if the target node reached its target visits and finished, or `(false, progress)`.
+    pub fn process_batch_response(
+        &mut self,
+        tree: &mut GameTree,
+        info: &AnalysisInfo,
+        engine_name: &str,
+    ) -> (bool, BatchAnalysisProgress) {
+        if let Some(ref task) = self.current_batch_task.clone() {
+            let current_visits = info.best_move().map(|m| m.visits).unwrap_or(0);
+            let root_visits = info.root_info.as_ref().and_then(|r| r.visits).unwrap_or(0);
+            let visits = current_visits.max(root_visits);
+
+            let is_finished = visits >= task.target_visits;
+
+            // Apply evaluation to the task's node
+            self.apply_to_node(tree, task.node_id, info, task.color_to_analyze, engine_name);
+
+            if is_finished {
+                self.batch_completed += 1;
+            }
+
+            let progress = BatchAnalysisProgress {
+                current_step: self.batch_completed,
+                total_steps: self.batch_total,
+                current_node: Some(task.node_id),
+            };
+
+            (is_finished, progress)
+        } else {
+            (true, self.batch_progress())
+        }
+    }
+
+    /// Returns current batch analysis progress.
+    pub fn batch_progress(&self) -> BatchAnalysisProgress {
+        BatchAnalysisProgress {
+            current_step: self.batch_completed,
+            total_steps: self.batch_total,
+            current_node: self.current_batch_task.as_ref().map(|t| t.node_id),
+        }
+    }
+
+    /// Whether batch analysis is currently active.
+    pub fn is_batch_active(&self) -> bool {
+        self.is_batch_active
+    }
+
+    /// Cancels any currently running batch analysis.
+    pub fn cancel_batch_analysis(&mut self) {
+        self.batch_tasks.clear();
+        self.current_batch_task = None;
+        self.is_batch_active = false;
+    }
+
+    /// Number of in-flight requests currently queued.
+    #[allow(dead_code)]
     pub fn queue_len(&self) -> usize {
         self.queue.len()
     }
@@ -249,6 +436,7 @@ impl AnalysisTracker {
         self.queue.clear();
         self.last_context = None;
         self.latest_analysis = None;
+        self.cancel_batch_analysis();
     }
 }
 
@@ -383,5 +571,72 @@ mod tests {
             root_node.get_property_str(&PropertyKey::Custom("AI_ENGINE".to_string())),
             Some("KataGo Test")
         );
+    }
+
+    #[test]
+    fn test_tracker_commit_current_evaluation() {
+        let mut tracker = AnalysisTracker::new(8);
+        let mut tree = GameTree::new();
+        let root = tree.root;
+
+        let info = AnalysisInfo {
+            moves: vec![mock_move(Vertex::Point('D', 4), 50, 0.60, Some(1.0))],
+            root_info: None,
+            ownership: None,
+        };
+
+        // Correlate sets latest_analysis
+        tracker.correlate_response(&info, root, StoneColor::Black);
+
+        // Commit snapshot onto root
+        let committed = tracker.commit_current_evaluation(&mut tree, root, StoneColor::Black, "KataGo Live");
+        assert!(committed);
+
+        let node = tree.get_node(root).unwrap();
+        assert_eq!(node.get_property_str(&PropertyKey::Winrate), Some("60.0"));
+        assert_eq!(node.get_property_str(&PropertyKey::Visits), Some("50"));
+    }
+
+    #[test]
+    fn test_tracker_batch_lifecycle() {
+        let mut tracker = AnalysisTracker::new(8);
+        let mut tree = GameTree::new();
+        let root = tree.root;
+
+        // Add 2 child nodes
+        let n1 = tree.add_child(root);
+        tree.get_node_mut(n1).unwrap().set_property(PropertyKey::B, PropertyValue::Single("dp".to_string()));
+        let n2 = tree.add_child(n1);
+        tree.get_node_mut(n2).unwrap().set_property(PropertyKey::W, PropertyValue::Single("pd".to_string()));
+
+        let task1 = tracker.start_batch_analysis(&tree, 100);
+        assert!(task1.is_some());
+        assert_eq!(task1.unwrap().node_id, root);
+        assert!(tracker.is_batch_active());
+
+        // Process response with 50 visits (not finished yet)
+        let info_partial = AnalysisInfo {
+            moves: vec![mock_move(Vertex::Point('D', 4), 50, 0.50, Some(0.0))],
+            root_info: None,
+            ownership: None,
+        };
+        let (finished, progress) = tracker.process_batch_response(&mut tree, &info_partial, "KataGo");
+        assert!(!finished);
+        assert_eq!(progress.current_step, 0);
+
+        // Process response with 100 visits (finished task 1)
+        let info_full = AnalysisInfo {
+            moves: vec![mock_move(Vertex::Point('D', 4), 100, 0.52, Some(0.5))],
+            root_info: None,
+            ownership: None,
+        };
+        let (finished2, progress2) = tracker.process_batch_response(&mut tree, &info_full, "KataGo");
+        assert!(finished2);
+        assert_eq!(progress2.current_step, 1);
+
+        // Advance to task 2
+        let task2 = tracker.next_batch_task();
+        assert!(task2.is_some());
+        assert_eq!(task2.unwrap().node_id, n1);
     }
 }

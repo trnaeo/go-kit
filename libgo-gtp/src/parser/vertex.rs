@@ -34,6 +34,7 @@ pub fn parse_coord(input: &str) -> IResult<&str, Vertex> {
 pub fn parse_vertex(input: &str) -> IResult<&str, Vertex> {
     alt((
         value(Vertex::Pass, tag_no_case("pass")),
+        value(Vertex::Pass, tag_no_case("null")),
         value(Vertex::Resign, tag_no_case("resign")),
         parse_coord,
     ))(input)

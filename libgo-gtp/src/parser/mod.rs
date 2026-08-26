@@ -26,10 +26,20 @@ pub fn parse_line(line: &str) -> Result<GtpResponse, ParseError> {
     }
 
     if trimmed.starts_with('=') || trimmed.starts_with('?') {
-        return match parse_response(trimmed) {
-            Ok((_, resp)) => Ok(resp),
-            Err(e) => Err(ParseError::MalformedResponse(format!("{e}"))),
-        };
+        match parse_response(trimmed) {
+            Ok((_, resp)) => {
+                if let GtpResponse::Success { ref text, .. } = resp {
+                    let inner_trim = text.trim_start();
+                    if inner_trim.starts_with("info ") || inner_trim.starts_with("info\t") || inner_trim.starts_with("rootInfo") {
+                        if let Ok((_, info)) = parse_analysis_line(inner_trim) {
+                            return Ok(GtpResponse::Analyze(info));
+                        }
+                    }
+                }
+                return Ok(resp);
+            }
+            Err(e) => return Err(ParseError::MalformedResponse(format!("{e}"))),
+        }
     }
 
     if trimmed.starts_with("info ") || trimmed.starts_with("info\t") || trimmed.starts_with("rootInfo") {

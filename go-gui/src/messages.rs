@@ -101,6 +101,8 @@ pub enum Message {
     ToggleOwnershipHeatmap,
     TestEngine(usize),
     EngineTestFinished(usize, Result<String, String>),
+    StartBatchAnalysis(u64),
+    CancelBatchAnalysis,
 
     // --- Autonomous Bot & Match Controls ---
     ToggleBotMatch,

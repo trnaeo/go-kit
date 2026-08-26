@@ -178,6 +178,13 @@ impl EngineManager {
             .or_else(|| self.processes.get(&EngineSlot::White).map(|p| p.profile_index))
     }
 
+    /// Returns the profile name for the primary running engine.
+    pub fn active_profile_name(&self) -> Option<String> {
+        self.processes.get(&EngineSlot::General).map(|p| p.profile_name.clone())
+            .or_else(|| self.processes.get(&EngineSlot::Black).map(|p| p.profile_name.clone()))
+            .or_else(|| self.processes.get(&EngineSlot::White).map(|p| p.profile_name.clone()))
+    }
+
     /// Sets the primary active profile index.
     #[allow(dead_code)]
     pub fn set_active_profile_index(&mut self, idx: Option<usize>) {

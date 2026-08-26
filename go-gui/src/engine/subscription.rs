@@ -45,7 +45,7 @@ pub fn engine_subscription(
         let receiver_clone = Arc::clone(&key.receiver);
 
         iced::stream::channel(100, move |mut output: FuturesSender<Message>| async move {
-            let (mut futures_tx, mut futures_rx) = iced::futures::channel::mpsc::channel(100);
+            let (futures_tx, mut futures_rx) = iced::futures::channel::mpsc::unbounded();
 
             let worker = thread::Builder::new()
                 .name(format!("gtp-sub-bridge-{}", slot.label()))
@@ -61,7 +61,7 @@ pub fn engine_subscription(
 
                         match response_opt {
                             Some(resp) => {
-                                if futures_tx.try_send(resp).is_err() {
+                                if futures_tx.unbounded_send(resp).is_err() {
                                     break;
                                 }
                             }

@@ -214,7 +214,7 @@ pub fn view_edit<'a>(
         .height(Length::FillPortion(1));
 
     // 3. Bottom Panel (Evaluation Chart + Node Info / SGF Comment editor)
-    let bottom_bar = view_bottom_panel(game, state);
+    let bottom_bar = view_bottom_panel(game, state, _engine_mgr);
 
     let board_and_bottom = column![
         board_container,
@@ -805,6 +805,7 @@ fn view_game_info_tab<'a>(
 fn view_evaluation_chart<'a>(
     game: &'a ActiveGame,
     state: &'a EditState,
+    engine_mgr: &'a EngineManager,
 ) -> Element<'a, Message> {
     // Find move number corresponding to the current active node
     let current_id = game.tree().current;
@@ -834,14 +835,19 @@ fn view_evaluation_chart<'a>(
             move_num
         });
 
-    // Detect engine source from current node, or from any node in the tree
+    // Detect engine source from active running AI engine or current node properties
     let cur_node = game.tree().current();
-    let engine_source = cur_node
-        .get_property_str(&PropertyKey::Custom("AI_ENGINE".to_string()))
-        .or_else(|| {
-            game.tree().nodes.iter().find_map(|n| n.get_property_str(&PropertyKey::Custom("AI_ENGINE".to_string())))
-        })
-        .unwrap_or("AI / Evaluator");
+    let engine_source = if engine_mgr.is_continuous_analyzing() {
+        engine_mgr.active_profile_name().unwrap_or_else(|| "KataGo (Default)".to_string())
+    } else {
+        cur_node
+            .get_property_str(&PropertyKey::Custom("AI_ENGINE".to_string()))
+            .or_else(|| {
+                game.tree().nodes.iter().find_map(|n| n.get_property_str(&PropertyKey::Custom("AI_ENGINE".to_string())))
+            })
+            .unwrap_or("Internal Engine")
+            .to_string()
+    };
 
     let source_badge = container(
         text(format!("⚡ {engine_source}")).size(10).style(|_| text::Style { color: Some(ACCENT_BLUE) }),
@@ -874,11 +880,17 @@ fn view_evaluation_chart<'a>(
         "".to_string()
     };
 
+    let analyze_game_btn = button(text("⚡ Analyze Game").size(11))
+        .padding([2, 8])
+        .style(secondary_button(false))
+        .on_press(Message::StartBatchAnalysis(100));
+
     let header_row = row![
         text("📊 Evaluation Graph").size(12).style(|_| text::Style { color: Some(ACCENT_GOLD) }),
         source_badge,
         winrate_btn,
         score_btn,
+        analyze_game_btn,
         space().width(Length::Fill),
         text(hover_text).size(11).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
         space().width(8.0),
@@ -914,7 +926,11 @@ fn view_evaluation_chart<'a>(
     }
 }
 
-fn view_bottom_panel<'a>(game: &'a ActiveGame, state: &'a EditState) -> Element<'a, Message> {
+fn view_bottom_panel<'a>(
+    game: &'a ActiveGame,
+    state: &'a EditState,
+    engine_mgr: &'a EngineManager,
+) -> Element<'a, Message> {
     let cur_node = game.tree().current();
     let cur_id = cur_node.id;
 
@@ -964,7 +980,7 @@ fn view_bottom_panel<'a>(game: &'a ActiveGame, state: &'a EditState) -> Element<
     .width(Length::Fill);
 
     if state.show_chart {
-        let chart_section = view_evaluation_chart(game, state);
+        let chart_section = view_evaluation_chart(game, state, engine_mgr);
         let content = column![
             chart_section,
             space().height(2.0),

@@ -136,3 +136,16 @@ fn test_parse_katago_root_info_current_player() {
         _ => panic!("Expected GtpResponse::Analyze"),
     }
 }
+
+#[test]
+fn test_parse_katago_analysis_line_with_equals_prefix() {
+    let raw = "= info move D4 visits 150 winrate 0.952 scoreLead 3.5 order 0 pv D4 Q16 rootInfo currentPlayer W visits 150 winrate 0.952 scoreLead 3.5";
+    let resp = parse_line(raw).unwrap();
+    match resp {
+        GtpResponse::Analyze(info) => {
+            assert_eq!(info.moves.len(), 1);
+            assert_eq!(info.current_player(), Some(libgo_gtp::Color::White));
+        }
+        _ => panic!("Expected GtpResponse::Analyze"),
+    }
+}
