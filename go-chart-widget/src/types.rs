@@ -254,6 +254,8 @@ impl ChartData {
         // 3. Build ChartDataPoints along the active branch
         let mut points = Vec::new();
         let mut move_num = 0;
+        let mut last_known_wr = 0.5;
+        let mut last_known_score = 0.0;
 
         for node_id in path_nodes {
             if let Some(node) = tree.get_node(node_id) {
@@ -268,13 +270,10 @@ impl ChartData {
                 let mut score_lead = None;
 
                 if let Some(wr_str) = node.get_property_str(&libgo_core::tree::PropertyKey::Winrate)
-                    && let Ok(mut val) = wr_str.parse::<f32>()
+                    && let Ok(val) = wr_str.parse::<f32>()
                 {
-                    // Normalize if expressed in 0..100 percentage
-                    if val > 1.0 {
-                        val /= 100.0;
-                    }
-                    winrate = Some(val.clamp(0.0, 1.0));
+                    // WR_AI in SGF is always stored in 0.0..100.0 percentage format
+                    winrate = Some((val / 100.0).clamp(0.0, 1.0));
                 }
 
                 if let Some(sb_str) = node.get_property_str(&libgo_core::tree::PropertyKey::ScoreLead)
@@ -283,13 +282,17 @@ impl ChartData {
                     score_lead = Some(val);
                 }
 
-                let wr = winrate.unwrap_or(0.5);
-                let score = score_lead.unwrap_or(0.0);
+                if let Some(wr) = winrate {
+                    last_known_wr = wr;
+                }
+                if let Some(sb) = score_lead {
+                    last_known_score = sb;
+                }
 
                 points.push(ChartDataPoint {
                     move_number: move_num,
-                    winrate: wr,
-                    score_lead: score,
+                    winrate: winrate.unwrap_or(last_known_wr),
+                    score_lead: score_lead.unwrap_or(last_known_score),
                     node_id: Some(node_id.0),
                 });
             }
@@ -309,8 +312,8 @@ impl ChartData {
 mod tests {
     use super::*;
 
-    #[test]
     #[cfg(feature = "libgo-core")]
+    #[test]
     fn test_chart_data_from_active_branch() {
         use libgo_core::tree::{GameTree, PropertyKey, PropertyValue};
 
@@ -318,39 +321,39 @@ mod tests {
         // Root -> M1 -> M2 (Mainline)
         let m1 = tree.add_child(tree.root);
         tree.nodes[m1.0].set_property(PropertyKey::B, PropertyValue::Single("dd".to_string()));
-        tree.nodes[m1.0].set_property(PropertyKey::Winrate, PropertyValue::Single("0.55".to_string()));
+        tree.nodes[m1.0].set_property(PropertyKey::Winrate, PropertyValue::Single("55.0".to_string()));
         tree.nodes[m1.0].set_property(PropertyKey::ScoreLead, PropertyValue::Single("1.5".to_string()));
 
         let m2 = tree.add_child(m1);
         tree.nodes[m2.0].set_property(PropertyKey::W, PropertyValue::Single("pd".to_string()));
-        tree.nodes[m2.0].set_property(PropertyKey::Winrate, PropertyValue::Single("0.48".to_string()));
+        tree.nodes[m2.0].set_property(PropertyKey::Winrate, PropertyValue::Single("48.0".to_string()));
         tree.nodes[m2.0].set_property(PropertyKey::ScoreLead, PropertyValue::Single("-0.5".to_string()));
 
         // Branch from M1: Var1 -> Var2
         let v1 = tree.add_child(m1);
         tree.nodes[v1.0].set_property(PropertyKey::W, PropertyValue::Single("dp".to_string()));
-        tree.nodes[v1.0].set_property(PropertyKey::Winrate, PropertyValue::Single("0.70".to_string()));
+        tree.nodes[v1.0].set_property(PropertyKey::Winrate, PropertyValue::Single("70.0".to_string()));
         tree.nodes[v1.0].set_property(PropertyKey::ScoreLead, PropertyValue::Single("4.0".to_string()));
 
         let v2 = tree.add_child(v1);
         tree.nodes[v2.0].set_property(PropertyKey::B, PropertyValue::Single("pp".to_string()));
-        tree.nodes[v2.0].set_property(PropertyKey::Winrate, PropertyValue::Single("0.85".to_string()));
+        tree.nodes[v2.0].set_property(PropertyKey::Winrate, PropertyValue::Single("85.0".to_string()));
         tree.nodes[v2.0].set_property(PropertyKey::ScoreLead, PropertyValue::Single("8.5".to_string()));
 
         // 1. When current is root or on mainline (e.g. M2):
         tree.set_current(m2);
         let main_chart = ChartData::from_active_branch(&tree);
         assert_eq!(main_chart.len(), 3); // Root, M1, M2
-        assert_eq!(main_chart.find_by_move(1).unwrap().winrate, 0.55);
-        assert_eq!(main_chart.find_by_move(2).unwrap().winrate, 0.48);
+        assert!((main_chart.find_by_move(1).unwrap().winrate - 0.55).abs() < 1e-4);
+        assert!((main_chart.find_by_move(2).unwrap().winrate - 0.48).abs() < 1e-4);
 
         // 2. When current is on the variation branch (e.g. v1):
         tree.set_current(v1);
         let var_chart = ChartData::from_active_branch(&tree);
-        assert_eq!(var_chart.len(), 4); // Root, M1, Var1, Var2
-        assert_eq!(var_chart.find_by_move(1).unwrap().winrate, 0.55);
-        assert_eq!(var_chart.find_by_move(2).unwrap().winrate, 0.70);
-        assert_eq!(var_chart.find_by_move(3).unwrap().winrate, 0.85);
-        assert_eq!(var_chart.find_by_move(3).unwrap().score_lead, 8.5);
+        assert_eq!(var_chart.len(), 4); // Root, M1, v1, v2
+        assert_eq!(var_chart.find_by_move(1).unwrap().node_id, Some(m1.0));
+        assert_eq!(var_chart.find_by_move(2).unwrap().node_id, Some(v1.0));
+        assert!((var_chart.find_by_move(2).unwrap().winrate - 0.70).abs() < 1e-4);
+        assert!((var_chart.find_by_move(3).unwrap().winrate - 0.85).abs() < 1e-4);
     }
 }

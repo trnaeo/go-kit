@@ -22,6 +22,12 @@ use crate::views::{
     view_config, view_edit, view_header, view_play, ConfigState, EditState, PlayState,
 };
 
+#[derive(Debug, Clone, Copy)]
+struct InFlightAnalysis {
+    node_id: NodeId,
+    color: StoneColor,
+}
+
 /// Central state of the `go-gui` application following the Elm Architecture.
 pub struct GoGuiApp {
     mode: AppMode,
@@ -37,6 +43,8 @@ pub struct GoGuiApp {
     toast_message: Option<String>,
     is_bot_match_running: bool,
     latest_analysis: Option<libgo_gtp::AnalysisInfo>,
+    analysis_queue: std::collections::VecDeque<InFlightAnalysis>,
+    last_analysis_context: Option<(NodeId, StoneColor)>,
     last_clock_tick: Option<std::time::Instant>,
 }
 
@@ -78,6 +86,8 @@ impl Default for GoGuiApp {
             toast_message: None,
             is_bot_match_running: false,
             latest_analysis: None,
+            analysis_queue: std::collections::VecDeque::new(),
+            last_analysis_context: None,
             last_clock_tick: None,
         };
         app.engine_mgr.set_debug_logging(app.config.system.debug_gtp_logging);
@@ -1610,7 +1620,7 @@ impl GoGuiApp {
             .and_then(|s| s.parse::<f32>().ok());
 
         if let Some(wr) = ai_winrate {
-            let wr_ratio = if wr > 1.0 { wr / 100.0 } else { wr };
+            let wr_ratio = wr / 100.0;
             self.play_state.live_winrate_black = Some(wr_ratio.clamp(0.0, 1.0));
             self.play_state.is_winrate_estimated = false;
 
@@ -1730,7 +1740,18 @@ impl GoGuiApp {
             };
 
             if let Some(slot) = slot {
-                let color_str = if self.game.current_turn() == StoneColor::Black { "B" } else { "W" };
+                let color = self.game.current_turn();
+                let color_str = if color == StoneColor::Black { "B" } else { "W" };
+                let current_node = self.game.tree().current;
+                
+                self.analysis_queue.push_back(InFlightAnalysis {
+                    node_id: current_node,
+                    color,
+                });
+                if self.analysis_queue.len() > 8 {
+                    self.analysis_queue.pop_front();
+                }
+
                 let _ = self.engine_mgr.send_slot_raw(
                     slot,
                     &format!("kata-analyze {color_str} 20 ownership true"),
@@ -1804,34 +1825,67 @@ impl GoGuiApp {
             }
         }
 
-        // Update current node properties if best move exists
+        // Update target node properties if best move exists
         if let Some(best) = info.best_move() {
-            // Standard Go convention: All timeline graph winrate and score lead properties
-            // MUST be saved from Black's perspective (0.0 to 1.0, positive for Black, negative for White).
-            // - If position evaluated is Black to move: KataGo reports Black's perspective.
-            // - If position evaluated is White to move: KataGo reports White's perspective,
-            //   so Black's winrate is (1.0 - best.winrate) and score lead is negated (-best.score_lead).
-            let (wr_black, lead_black) = if self.game.current_turn() == StoneColor::Black {
-                (best.winrate, best.score_lead)
+            // 1. Determine which in-flight request this analysis belongs to:
+            let (target_node_id, analyzed_color) = if let Some(reported_color) = info.current_player() {
+                let target_color = match reported_color {
+                    libgo_gtp::Color::Black => StoneColor::Black,
+                    libgo_gtp::Color::White => StoneColor::White,
+                };
+                
+                // Find the OLDEST request in the queue that matches the reported color
+                if let Some(pos) = self.analysis_queue.iter().position(|req| req.color == target_color) {
+                    let in_flight = self.analysis_queue[pos];
+                    // We found a match. Any older requests in the queue were aborted by KataGo
+                    // before producing a full evaluation, so we can purge them.
+                    self.analysis_queue.drain(0..=pos);
+                    
+                    let context = (in_flight.node_id, in_flight.color);
+                    self.last_analysis_context = Some(context);
+                    context
+                } else {
+                    let context = (self.game.tree().current, target_color);
+                    self.last_analysis_context = Some(context);
+                    context
+                }
+            } else if let Some(context) = self.last_analysis_context {
+                // If there's no rootInfo (e.g. intermediate update), use the last identified context
+                // rather than blindly taking the newest request from the queue.
+                context
             } else {
-                (1.0 - best.winrate, best.score_lead.map(|l| -l))
+                (self.game.tree().current, self.game.current_turn())
             };
 
-            let winrate_pct = format!("{:.1}", (wr_black * 100.0).clamp(0.0, 100.0));
+            // 2. Normalize to Black's perspective:
+            // - If analyzed for White (kata-analyze W): KataGo reports White's winrate W,
+            //   so Black's winrate is (1.0 - W) and score lead is -lead.
+            // - If analyzed for Black (kata-analyze B): KataGo reports Black's winrate B,
+            //   so Black's winrate is B and score lead is +lead.
+            let (wr_black, lead_black) = if analyzed_color == StoneColor::White {
+                ((1.0 - best.winrate).clamp(0.0, 1.0), best.score_lead.map(|l| -l))
+            } else {
+                (best.winrate.clamp(0.0, 1.0), best.score_lead)
+            };
+
+            let winrate_pct = format!("{:.1}", wr_black * 100.0);
             let visits_str = best.visits.to_string();
-            let cur_node = self.game.tree_mut().current_mut();
-            cur_node.set_property(PropertyKey::Winrate, PropertyValue::Single(winrate_pct));
-            cur_node.set_property(PropertyKey::Visits, PropertyValue::Single(visits_str));
-            if let Some(lead) = lead_black {
-                cur_node.set_property(PropertyKey::ScoreLead, PropertyValue::Single(format!("{lead:+.1}")));
-            }
             let engine_name = self
                 .config
                 .active_engine_index
                 .and_then(|idx| self.config.engines.get(idx))
                 .map(|p| p.name.clone())
                 .unwrap_or_else(|| "KataGo".to_string());
-            cur_node.set_property(PropertyKey::Custom("AI_ENGINE".to_string()), PropertyValue::Single(engine_name));
+
+            if let Some(target_node) = self.game.tree_mut().get_node_mut(target_node_id) {
+                target_node.set_property(PropertyKey::Winrate, PropertyValue::Single(winrate_pct));
+                target_node.set_property(PropertyKey::Visits, PropertyValue::Single(visits_str));
+                if let Some(lead) = lead_black {
+                    target_node.set_property(PropertyKey::ScoreLead, PropertyValue::Single(format!("{lead:+.1}")));
+                }
+                target_node.set_property(PropertyKey::Custom("AI_ENGINE".to_string()), PropertyValue::Single(engine_name));
+            }
+
             self.edit_state.chart_data = go_chart_widget::ChartData::from_active_branch(self.game.tree());
             self.edit_state.chart_cache.clear();
             self.update_live_evaluation();

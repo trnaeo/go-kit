@@ -46,6 +46,8 @@ pub struct RootAnalysisInfo {
     pub score_stdev: Option<f32>,
     /// Territory ownership estimation values (-1.0 to 1.0) for each intersection.
     pub ownership: Option<Vec<f32>>,
+    /// Current player color being analyzed (if reported by KataGo).
+    pub current_player: Option<crate::ast::color::Color>,
 }
 
 /// Full analysis container representing one analysis update frame.
@@ -60,6 +62,12 @@ pub struct AnalysisInfo {
 }
 
 impl AnalysisInfo {
+    /// Returns the player color being analyzed, if reported in root_info.
+    #[inline]
+    pub fn current_player(&self) -> Option<crate::ast::color::Color> {
+        self.root_info.as_ref().and_then(|r| r.current_player)
+    }
+
     /// Returns the best move according to the engine (order 0 or first move).
     pub fn best_move(&self) -> Option<&MoveAnalysis> {
         self.moves.iter().find(|m| m.order == Some(0)).or_else(|| self.moves.first())

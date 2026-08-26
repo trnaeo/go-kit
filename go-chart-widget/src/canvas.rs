@@ -311,9 +311,16 @@ impl<'a, Message> ChartProgram<'a, Message> {
                     .with_width(self.theme.playhead_width),
             );
 
-            // Playhead top indicator bead
-            let head_circle = Path::circle(top_pos, self.theme.playhead_width * 1.8);
+            // Playhead indicator bead positioned directly on the curve (or vertically centered if no point)
+            let bead_pos = if let Some(point) = self.data.find_by_move(current_step) {
+                geom.point_to_pixel(point)
+            } else {
+                Point::new(x, geom.plot_rect.y + geom.plot_rect.height * 0.5)
+            };
+            let head_circle = Path::circle(bead_pos, self.theme.playhead_width * 2.2);
             frame.fill(&head_circle, self.theme.playhead_color);
+            let inner_circle = Path::circle(bead_pos, self.theme.playhead_width * 1.0);
+            frame.fill(&inner_circle, Color::WHITE);
         }
 
         // --- 3. Interactive Hover Cursor & Tooltip Indicator ---

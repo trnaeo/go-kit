@@ -1,0 +1,8 @@
+boardsize 9
+clear_board
+play B E5
+play W E4
+play B D5
+play W D4
+play B C5
+kata-analyze W 10

@@ -120,3 +120,19 @@ fn test_parse_real_katago_output_full_line() {
         _ => panic!("Expected GtpResponse::Analyze"),
     }
 }
+
+#[test]
+fn test_parse_katago_root_info_current_player() {
+    let raw = "info move D4 visits 150 winrate 0.952 scoreLead 3.5 order 0 pv D4 Q16 rootInfo currentPlayer W visits 150 winrate 0.952 scoreLead 3.5";
+    let resp = parse_line(raw).unwrap();
+    match resp {
+        GtpResponse::Analyze(info) => {
+            assert_eq!(info.moves.len(), 1);
+            assert_eq!(info.current_player(), Some(libgo_gtp::Color::White));
+            assert_eq!(info.root_info.as_ref().unwrap().visits, Some(150));
+            assert!((info.root_info.as_ref().unwrap().winrate.unwrap() - 0.952).abs() < 1e-4);
+            assert!((info.root_info.as_ref().unwrap().score_lead.unwrap() - 3.5).abs() < 1e-4);
+        }
+        _ => panic!("Expected GtpResponse::Analyze"),
+    }
+}

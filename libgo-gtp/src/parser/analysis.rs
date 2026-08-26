@@ -72,7 +72,7 @@ pub fn parse_move_analysis(input: &str) -> IResult<&str, MoveAnalysis> {
         let (next_input, _) = space0(input)?;
         input = next_input;
 
-        if input.is_empty() || input.starts_with("info") {
+        if input.is_empty() || input.starts_with("info") || input.starts_with("rootInfo") {
             break;
         }
 
@@ -247,6 +247,7 @@ pub fn parse_analysis_line(input: &str) -> IResult<&str, AnalysisInfo> {
             let mut winrate = None;
             let mut score_lead = None;
             let mut visits = None;
+            let mut current_player = None;
 
             while !root_input.trim_start().is_empty() && !root_input.trim_start().starts_with("info") {
                 let (next_r, _) = space0(root_input)?;
@@ -254,7 +255,14 @@ pub fn parse_analysis_line(input: &str) -> IResult<&str, AnalysisInfo> {
                 if root_input.is_empty() || root_input.starts_with("info") {
                     break;
                 }
-                if let Ok((rem, _)) = tag_no_case::<_, _, nom::error::Error<&str>>("winrate")(root_input) {
+                if let Ok((rem, _)) = tag_no_case::<_, _, nom::error::Error<&str>>("currentPlayer")(root_input) {
+                    let (rem, _) = space1(rem)?;
+                    if let Ok((rem, col)) = crate::parser::color::parse_color(rem) {
+                        current_player = Some(col);
+                        root_input = rem;
+                        continue;
+                    }
+                } else if let Ok((rem, _)) = tag_no_case::<_, _, nom::error::Error<&str>>("winrate")(root_input) {
                     let (rem, _) = space1(rem)?;
                     if let Ok((rem, w)) = parse_f32(rem) {
                         winrate = Some(normalize_winrate(w));
@@ -288,6 +296,7 @@ pub fn parse_analysis_line(input: &str) -> IResult<&str, AnalysisInfo> {
                 score_lead,
                 score_stdev: None,
                 ownership: None,
+                current_player,
             });
             input = root_input;
         } else {

@@ -157,7 +157,7 @@ fn test_from_game_tree() {
     let child1 = tree.add_child(root);
     if let Some(node) = tree.get_node_mut(child1) {
         node.set_property(PropertyKey::B, PropertyValue::Single("pd".to_string()));
-        node.set_property(PropertyKey::Winrate, PropertyValue::Single("0.542".to_string()));
+        node.set_property(PropertyKey::Winrate, PropertyValue::Single("54.2".to_string()));
         node.set_property(PropertyKey::ScoreLead, PropertyValue::Single("0.8".to_string()));
     }
 
