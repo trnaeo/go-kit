@@ -166,10 +166,7 @@ impl AnalysisTracker {
                 best.score_lead.map(|l| -l),
             )
         } else {
-            (
-                best.winrate.clamp(0.0, 1.0),
-                best.score_lead,
-            )
+            (best.winrate.clamp(0.0, 1.0), best.score_lead)
         }
     }
 
@@ -216,7 +213,10 @@ impl AnalysisTracker {
                 target_node.set_property(PropertyKey::Winrate, PropertyValue::Single(winrate_pct));
                 target_node.set_property(PropertyKey::Visits, PropertyValue::Single(visits_str));
                 if let Some(lead) = lead_black {
-                    target_node.set_property(PropertyKey::ScoreLead, PropertyValue::Single(format!("{lead:+.1}")));
+                    target_node.set_property(
+                        PropertyKey::ScoreLead,
+                        PropertyValue::Single(format!("{lead:+.1}")),
+                    );
                 }
                 target_node.set_property(
                     PropertyKey::Custom("AI_ENGINE".to_string()),
@@ -229,7 +229,10 @@ impl AnalysisTracker {
     }
 
     /// Extracts board candidate move heatmap points mapped to widget coordinates.
-    pub fn extract_candidate_heatmap(info: &AnalysisInfo, board_size: usize) -> Vec<(Point, HeatmapPoint)> {
+    pub fn extract_candidate_heatmap(
+        info: &AnalysisInfo,
+        board_size: usize,
+    ) -> Vec<(Point, HeatmapPoint)> {
         let max_visits = info.moves.iter().map(|m| m.visits).max().unwrap_or(1) as f32;
         let mut heatmap = Vec::new();
 
@@ -309,7 +312,11 @@ impl AnalysisTracker {
 
     /// Starts a batch analysis over the active branch in the GameTree.
     /// Populates the batch task queue with all nodes requiring analysis.
-    pub fn start_batch_analysis(&mut self, tree: &GameTree, target_visits: u64) -> Option<BatchTask> {
+    pub fn start_batch_analysis(
+        &mut self,
+        tree: &GameTree,
+        target_visits: u64,
+    ) -> Option<BatchTask> {
         self.batch_tasks.clear();
         self.batch_completed = 0;
 
@@ -445,7 +452,12 @@ mod tests {
     use super::*;
     use libgo_gtp::{MoveAnalysis, RootAnalysisInfo, Vertex};
 
-    fn mock_move(vertex: Vertex, visits: u64, winrate: f32, score_lead: Option<f32>) -> MoveAnalysis {
+    fn mock_move(
+        vertex: Vertex,
+        visits: u64,
+        winrate: f32,
+        score_lead: Option<f32>,
+    ) -> MoveAnalysis {
         MoveAnalysis {
             move_vertex: vertex,
             visits,
@@ -538,12 +550,14 @@ mod tests {
         let move_analysis = mock_move(Vertex::Point('D', 4), 500, 0.90, Some(4.0));
 
         // When analyzed for Black
-        let (wr_b, lead_b) = AnalysisTracker::normalize_perspective(&move_analysis, StoneColor::Black);
+        let (wr_b, lead_b) =
+            AnalysisTracker::normalize_perspective(&move_analysis, StoneColor::Black);
         assert_eq!(wr_b, 0.90);
         assert_eq!(lead_b, Some(4.0));
 
         // When analyzed for White (White winning with 90%, +4.0 lead -> Black winrate is 10%, -4.0 lead)
-        let (wr_w, lead_w) = AnalysisTracker::normalize_perspective(&move_analysis, StoneColor::White);
+        let (wr_w, lead_w) =
+            AnalysisTracker::normalize_perspective(&move_analysis, StoneColor::White);
         assert!((wr_w - 0.10).abs() < 1e-5);
         assert_eq!(lead_w, Some(-4.0));
     }
@@ -560,13 +574,23 @@ mod tests {
             ownership: None,
         };
 
-        let success = tracker.apply_to_node(&mut tree, root, &info, StoneColor::Black, "KataGo Test");
+        let success =
+            tracker.apply_to_node(&mut tree, root, &info, StoneColor::Black, "KataGo Test");
         assert!(success);
 
         let root_node = tree.get_node(root).unwrap();
-        assert_eq!(root_node.get_property_str(&PropertyKey::Winrate), Some("75.0"));
-        assert_eq!(root_node.get_property_str(&PropertyKey::Visits), Some("1234"));
-        assert_eq!(root_node.get_property_str(&PropertyKey::ScoreLead), Some("+2.5"));
+        assert_eq!(
+            root_node.get_property_str(&PropertyKey::Winrate),
+            Some("75.0")
+        );
+        assert_eq!(
+            root_node.get_property_str(&PropertyKey::Visits),
+            Some("1234")
+        );
+        assert_eq!(
+            root_node.get_property_str(&PropertyKey::ScoreLead),
+            Some("+2.5")
+        );
         assert_eq!(
             root_node.get_property_str(&PropertyKey::Custom("AI_ENGINE".to_string())),
             Some("KataGo Test")
@@ -589,7 +613,8 @@ mod tests {
         tracker.correlate_response(&info, root, StoneColor::Black);
 
         // Commit snapshot onto root
-        let committed = tracker.commit_current_evaluation(&mut tree, root, StoneColor::Black, "KataGo Live");
+        let committed =
+            tracker.commit_current_evaluation(&mut tree, root, StoneColor::Black, "KataGo Live");
         assert!(committed);
 
         let node = tree.get_node(root).unwrap();
@@ -605,9 +630,13 @@ mod tests {
 
         // Add 2 child nodes
         let n1 = tree.add_child(root);
-        tree.get_node_mut(n1).unwrap().set_property(PropertyKey::B, PropertyValue::Single("dp".to_string()));
+        tree.get_node_mut(n1)
+            .unwrap()
+            .set_property(PropertyKey::B, PropertyValue::Single("dp".to_string()));
         let n2 = tree.add_child(n1);
-        tree.get_node_mut(n2).unwrap().set_property(PropertyKey::W, PropertyValue::Single("pd".to_string()));
+        tree.get_node_mut(n2)
+            .unwrap()
+            .set_property(PropertyKey::W, PropertyValue::Single("pd".to_string()));
 
         let task1 = tracker.start_batch_analysis(&tree, 100);
         assert!(task1.is_some());
@@ -620,7 +649,8 @@ mod tests {
             root_info: None,
             ownership: None,
         };
-        let (finished, progress) = tracker.process_batch_response(&mut tree, &info_partial, "KataGo");
+        let (finished, progress) =
+            tracker.process_batch_response(&mut tree, &info_partial, "KataGo");
         assert!(!finished);
         assert_eq!(progress.current_step, 0);
 
@@ -630,7 +660,8 @@ mod tests {
             root_info: None,
             ownership: None,
         };
-        let (finished2, progress2) = tracker.process_batch_response(&mut tree, &info_full, "KataGo");
+        let (finished2, progress2) =
+            tracker.process_batch_response(&mut tree, &info_full, "KataGo");
         assert!(finished2);
         assert_eq!(progress2.current_step, 1);
 
