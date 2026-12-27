@@ -789,14 +789,10 @@ impl GoGuiApp {
                     let total = self.analysis_tracker.batch_progress().total_steps;
                     self.set_toast(format!("Batch Analysis started (0/{total} nodes)..."));
                     self.sync_engine_slot_to_node(EngineSlot::General, first_task.node_id);
-                    let color_str = if first_task.color_to_analyze == StoneColor::Black {
-                        "B"
-                    } else {
-                        "W"
-                    };
-                    let _ = self.engine_mgr.send_slot_raw(
+                    self.send_analysis_request(
                         EngineSlot::General,
-                        &format!("kata-analyze {color_str} 20 ownership true"),
+                        first_task.node_id,
+                        first_task.color_to_analyze,
                     );
                 } else {
                     self.set_toast("All nodes already analyzed.".to_string());
@@ -2008,6 +2004,11 @@ impl GoGuiApp {
     /// Handles the reply to a command sent with `EngineManager::send_slot_query`;
     /// `reply` is `None` if the engine answered with an error.
     fn handle_query_reply(&mut self, slot: EngineSlot, id: u32, reply: Option<&str>) {
+        // An analysis request was acknowledged: its stream starts now
+        if reply.is_some() && self.analysis_tracker.stream_started(id) {
+            return;
+        }
+
         let DeadStoneSuggestion::Pending {
             slot: asked_slot,
             query_id,
@@ -2139,11 +2140,13 @@ impl GoGuiApp {
                         .retain(|(_, m)| !matches!(m, Marker::Territory(_)));
                     if self.play_state.show_ownership_heatmap
                         && self.engine_mgr.is_continuous_analyzing()
-                        && let Some(analysis) = self.analysis_tracker.latest_analysis()
+                        && let Some((analysis, analyzed_color)) =
+                            self.analysis_tracker.latest_analysis_with_color()
                     {
                         let territory_markers = AnalysisTracker::extract_ownership_markers(
                             analysis,
                             self.game.board_size(),
+                            analyzed_color,
                             |pt| new_data.stone_at(pt).is_some(),
                         );
                         new_data.markers.extend(territory_markers);
@@ -2170,11 +2173,13 @@ impl GoGuiApp {
                         .retain(|(_, m)| !matches!(m, Marker::Territory(_)));
                     if self.edit_state.show_ownership_heatmap
                         && self.engine_mgr.is_continuous_analyzing()
-                        && let Some(analysis) = self.analysis_tracker.latest_analysis()
+                        && let Some((analysis, analyzed_color)) =
+                            self.analysis_tracker.latest_analysis_with_color()
                     {
                         let territory_markers = AnalysisTracker::extract_ownership_markers(
                             analysis,
                             self.game.board_size(),
+                            analyzed_color,
                             |pt| new_data.stone_at(pt).is_some(),
                         );
                         new_data.markers.extend(territory_markers);
@@ -2407,15 +2412,26 @@ impl GoGuiApp {
 
             if let Some(slot) = slot {
                 let color = self.game.current_turn();
-                let color_str = if color == StoneColor::Black { "B" } else { "W" };
                 let current_node = self.game.tree().current;
-
-                self.analysis_tracker.register_request(current_node, color);
-
-                let _ = self
-                    .engine_mgr
-                    .send_slot_raw(slot, &format!("kata-analyze {color_str} 20 ownership true"));
+                self.send_analysis_request(slot, current_node, color);
             }
+        }
+    }
+
+    /// Starts a streaming analysis of the position at `node` for `color` on `slot`.
+    ///
+    /// The packets of the stream name neither the position nor the color. The request is
+    /// therefore sent with an id: the engine's acknowledgement of that id tells the tracker
+    /// which request the following packets answer.
+    fn send_analysis_request(&mut self, slot: EngineSlot, node: NodeId, color: StoneColor) {
+        let command = GtpCommand::KataAnalyze {
+            color: Some(stone_color_to_gtp(color)),
+            interval_centis: Some(20),
+            ownership: true,
+        };
+        if let Ok(query_id) = self.engine_mgr.send_slot_query(slot, command) {
+            self.analysis_tracker
+                .register_request(query_id, node, color);
         }
     }
 
@@ -2456,10 +2472,12 @@ impl GoGuiApp {
             self.board_data
                 .markers
                 .retain(|(_, m)| !matches!(m, Marker::Territory(_)));
-            let territory_markers =
-                AnalysisTracker::extract_ownership_markers(&info, board_size, |pt| {
-                    self.board_data.stone_at(pt).is_some()
-                });
+            let territory_markers = AnalysisTracker::extract_ownership_markers(
+                &info,
+                board_size,
+                context.analyzed_color,
+                |pt| self.board_data.stone_at(pt).is_some(),
+            );
             self.board_data.markers.extend(territory_markers);
         }
 
@@ -2505,14 +2523,10 @@ impl GoGuiApp {
                         self.sync_engine_slot_to_node(EngineSlot::General, next_task.node_id);
                     }
 
-                    let color_str = if next_task.color_to_analyze == StoneColor::Black {
-                        "B"
-                    } else {
-                        "W"
-                    };
-                    let _ = self.engine_mgr.send_slot_raw(
+                    self.send_analysis_request(
                         EngineSlot::General,
-                        &format!("kata-analyze {color_str} 20 ownership true"),
+                        next_task.node_id,
+                        next_task.color_to_analyze,
                     );
                 } else {
                     self.set_toast(format!(

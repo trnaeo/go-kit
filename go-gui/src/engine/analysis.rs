@@ -10,6 +10,8 @@ use crate::util::coord::gtp_to_widget;
 /// Information about an in-flight asynchronous analysis request sent to a Go engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InFlightRequest {
+    /// GTP id the request was sent with; the engine repeats it when it starts answering.
+    pub query_id: u32,
     pub node_id: NodeId,
     pub color: StoneColor,
     pub timestamp: Instant,
@@ -86,8 +88,9 @@ impl AnalysisTracker {
     }
 
     /// Registers a newly sent analysis request.
-    pub fn register_request(&mut self, node_id: NodeId, color: StoneColor) {
+    pub fn register_request(&mut self, query_id: u32, node_id: NodeId, color: StoneColor) {
         self.queue.push_back(InFlightRequest {
+            query_id,
             node_id,
             color,
             timestamp: Instant::now(),
@@ -95,6 +98,27 @@ impl AnalysisTracker {
         while self.queue.len() > self.max_queue_size {
             self.queue.pop_front();
         }
+    }
+
+    /// The engine acknowledged the analysis request `query_id`: every packet from now on
+    /// describes that request's position, seen from that request's color. Packets carry
+    /// neither, so this acknowledgement is what ties a stream to its request.
+    ///
+    /// Returns `false` if `query_id` is not a pending analysis request.
+    pub fn stream_started(&mut self, query_id: u32) -> bool {
+        let Some(pos) = self.queue.iter().position(|req| req.query_id == query_id) else {
+            return false;
+        };
+        let request = self.queue[pos];
+        // Older requests were superseded before the engine got to them
+        self.queue.drain(0..=pos);
+        self.last_context = Some(AnalysisContext {
+            node_id: request.node_id,
+            analyzed_color: request.color,
+        });
+        // The previous packet belongs to the stream that just ended
+        self.latest_analysis = None;
+        true
     }
 
     /// Correlates an incoming `AnalysisInfo` with the corresponding in-flight request
@@ -255,26 +279,31 @@ impl AnalysisTracker {
     }
 
     /// Extracts territory ownership markers from the analysis info for empty board points.
+    ///
+    /// KataGo lists ownership row by row starting at the top-left corner (A19 on 19x19),
+    /// which is also the origin of the board widget, and reports it from the point of view
+    /// of `analyzed_color`: positive values belong to that color.
     pub fn extract_ownership_markers(
         info: &AnalysisInfo,
         board_size: usize,
+        analyzed_color: StoneColor,
         is_stone_present: impl Fn(Point) -> bool,
     ) -> Vec<(Point, Marker)> {
         let mut markers = Vec::new();
         if let Some(ownership) = info.ownership() {
             let sz = board_size;
-            for y in 0..sz {
-                for x in 0..sz {
-                    let idx = y * sz + x;
-                    if let Some(&val) = ownership.get(idx) {
-                        let pt = Point::new(x as u8, (sz - 1 - y) as u8);
-                        if !is_stone_present(pt) {
-                            if val > 0.15 {
-                                markers.push((pt, Marker::Territory(StoneColor::Black)));
-                            } else if val < -0.15 {
-                                markers.push((pt, Marker::Territory(StoneColor::White)));
-                            }
-                        }
+            for (idx, &val) in ownership.iter().enumerate().take(sz * sz) {
+                let pt = Point::new((idx % sz) as u8, (idx / sz) as u8);
+                let black_ownership = if analyzed_color == StoneColor::Black {
+                    val
+                } else {
+                    -val
+                };
+                if !is_stone_present(pt) {
+                    if black_ownership > 0.15 {
+                        markers.push((pt, Marker::Territory(StoneColor::Black)));
+                    } else if black_ownership < -0.15 {
+                        markers.push((pt, Marker::Territory(StoneColor::White)));
                     }
                 }
             }
@@ -285,6 +314,13 @@ impl AnalysisTracker {
     /// Returns a reference to the latest received `AnalysisInfo`, if any.
     pub fn latest_analysis(&self) -> Option<&AnalysisInfo> {
         self.latest_analysis.as_ref()
+    }
+
+    /// Returns the latest received `AnalysisInfo` together with the color it was analyzed for.
+    pub fn latest_analysis_with_color(&self) -> Option<(&AnalysisInfo, StoneColor)> {
+        self.latest_analysis
+            .as_ref()
+            .zip(self.last_context.map(|context| context.analyzed_color))
     }
 
     /// Returns the currently active streaming analysis context.
@@ -481,9 +517,9 @@ mod tests {
         let node_w1 = NodeId(2);
         let node_b2 = NodeId(3);
 
-        tracker.register_request(node_b1, StoneColor::Black);
-        tracker.register_request(node_w1, StoneColor::White);
-        tracker.register_request(node_b2, StoneColor::Black);
+        tracker.register_request(1, node_b1, StoneColor::Black);
+        tracker.register_request(2, node_w1, StoneColor::White);
+        tracker.register_request(3, node_b2, StoneColor::Black);
 
         assert_eq!(tracker.queue_len(), 3);
 
@@ -512,7 +548,7 @@ mod tests {
     fn test_tracker_streaming_continuity_without_rootinfo() {
         let mut tracker = AnalysisTracker::new(8);
         let node_1 = NodeId(10);
-        tracker.register_request(node_1, StoneColor::Black);
+        tracker.register_request(1, node_1, StoneColor::Black);
 
         // 1. Initial response with rootInfo
         let info_with_root = AnalysisInfo {
@@ -543,6 +579,102 @@ mod tests {
         // Maintains continuity using last_context rather than taking the fallback
         assert_eq!(ctx2.node_id, node_1);
         assert_eq!(ctx2.analyzed_color, StoneColor::Black);
+    }
+
+    #[test]
+    fn test_tracker_stream_follows_acknowledged_request() {
+        let mut tracker = AnalysisTracker::new(8);
+        let node_b = NodeId(1);
+        let node_w = NodeId(2);
+        // What KataGo actually streams: no rootInfo, hence no color and no position
+        let packet = AnalysisInfo {
+            moves: vec![mock_move(Vertex::Point('D', 4), 100, 0.60, Some(1.0))],
+            root_info: None,
+            ownership: None,
+        };
+
+        // The engine answers an id-tagged kata-analyze with a bare `=<id>`
+        assert_eq!(
+            libgo_gtp::parse_line("=7").ok(),
+            Some(libgo_gtp::GtpResponse::Success {
+                id: Some(7),
+                text: String::new()
+            })
+        );
+
+        tracker.register_request(7, node_b, StoneColor::Black);
+        assert!(tracker.stream_started(7));
+        let ctx = tracker.correlate_response(&packet, NodeId(99), StoneColor::White);
+        assert_eq!(
+            (ctx.node_id, ctx.analyzed_color),
+            (node_b, StoneColor::Black)
+        );
+
+        // A move is played and the next position requested. Packets still in transit
+        // belong to the old stream until the engine acknowledges the new request.
+        tracker.register_request(8, node_w, StoneColor::White);
+        let ctx = tracker.correlate_response(&packet, NodeId(99), StoneColor::White);
+        assert_eq!(
+            (ctx.node_id, ctx.analyzed_color),
+            (node_b, StoneColor::Black)
+        );
+
+        assert!(tracker.stream_started(8));
+        assert!(tracker.latest_analysis_with_color().is_none());
+        let ctx = tracker.correlate_response(&packet, NodeId(99), StoneColor::Black);
+        assert_eq!(
+            (ctx.node_id, ctx.analyzed_color),
+            (node_w, StoneColor::White)
+        );
+        assert_eq!(
+            tracker.latest_analysis_with_color().map(|(_, color)| color),
+            Some(StoneColor::White)
+        );
+
+        // Ids of other queries are not ours
+        assert!(!tracker.stream_started(8));
+        assert!(!tracker.stream_started(42));
+    }
+
+    #[test]
+    fn test_ownership_markers_orientation_and_perspective() {
+        // Top row of a 9x9 position as KataGo reported it when analyzing for Black:
+        // A9 is Black's, C9 holds a white stone, D9 is neutral (seki), J9 is White's.
+        let mut ownership = vec![0.0_f32; 81];
+        ownership[0] = 1.0; // A9
+        ownership[2] = -1.0; // C9
+        ownership[3] = 0.06; // D9
+        ownership[8] = -1.0; // J9
+        ownership[80] = -1.0; // J1
+        let white_stone = Point::new(2, 0);
+        let expected = vec![
+            (Point::new(0, 0), Marker::Territory(StoneColor::Black)),
+            (Point::new(8, 0), Marker::Territory(StoneColor::White)),
+            (Point::new(8, 8), Marker::Territory(StoneColor::White)),
+        ];
+
+        let for_black = AnalysisInfo {
+            moves: Vec::new(),
+            root_info: None,
+            ownership: Some(ownership.clone()),
+        };
+        assert_eq!(
+            AnalysisTracker::extract_ownership_markers(&for_black, 9, StoneColor::Black, |pt| pt
+                == white_stone),
+            expected
+        );
+
+        // The same position analyzed for White arrives with every sign flipped
+        let for_white = AnalysisInfo {
+            moves: Vec::new(),
+            root_info: None,
+            ownership: Some(ownership.iter().map(|v| -v).collect()),
+        };
+        assert_eq!(
+            AnalysisTracker::extract_ownership_markers(&for_white, 9, StoneColor::White, |pt| pt
+                == white_stone),
+            expected
+        );
     }
 
     #[test]
