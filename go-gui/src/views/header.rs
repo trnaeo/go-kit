@@ -7,8 +7,8 @@ use crate::engine::{EngineManager, EngineSlot, EngineStatus};
 use crate::game::{ActiveGame, PlayerController};
 use crate::messages::{AppMode, Message};
 use crate::styles::{
-    danger_button, primary_button, secondary_button, surface_container, ACCENT_BLUE,
-    ACCENT_GOLD, ACCENT_GREEN, ACCENT_RED, TEXT_MUTED, TEXT_PRIMARY,
+    ACCENT_BLUE, ACCENT_GOLD, ACCENT_GREEN, ACCENT_RED, TEXT_MUTED, TEXT_PRIMARY, danger_button,
+    primary_button, secondary_button, surface_container,
 };
 
 /// Renders the top navigation header bar with responsive layout and compact styling.
@@ -79,8 +79,10 @@ pub fn view_header<'a>(
     let b_is_active = is_timed && turn == StoneColor::Black && b_clock.is_running;
     let w_is_active = is_timed && turn == StoneColor::White && w_clock.is_running;
 
-    let b_is_urgent = b_clock.is_in_overtime() || (b_clock.main_time_left < 30.0 && b_clock.main_time_left > 0.0);
-    let w_is_urgent = w_clock.is_in_overtime() || (w_clock.main_time_left < 30.0 && w_clock.main_time_left > 0.0);
+    let b_is_urgent =
+        b_clock.is_in_overtime() || (b_clock.main_time_left < 30.0 && b_clock.main_time_left > 0.0);
+    let w_is_urgent =
+        w_clock.is_in_overtime() || (w_clock.main_time_left < 30.0 && w_clock.main_time_left > 0.0);
 
     let b_clock_style = if b_is_urgent {
         crate::styles::clock_urgent_container
@@ -100,12 +102,20 @@ pub fn view_header<'a>(
 
     let b_ctrl_tag = match game.player_black.controller {
         PlayerController::Human => "Human",
-        PlayerController::Engine(idx) => config.engines.get(idx).map(|e| e.name.as_str()).unwrap_or("Bot"),
+        PlayerController::Engine(idx) => config
+            .engines
+            .get(idx)
+            .map(|e| e.name.as_str())
+            .unwrap_or("Bot"),
     };
 
     let w_ctrl_tag = match game.player_white.controller {
         PlayerController::Human => "Human",
-        PlayerController::Engine(idx) => config.engines.get(idx).map(|e| e.name.as_str()).unwrap_or("Bot"),
+        PlayerController::Engine(idx) => config
+            .engines
+            .get(idx)
+            .map(|e| e.name.as_str())
+            .unwrap_or("Bot"),
     };
 
     let turn_text = if is_scoring_phase && is_play {
@@ -118,46 +128,75 @@ pub fn view_header<'a>(
     };
 
     let mut player_info_items = vec![
-        text(format!("● {} [{}]: {}", game.player_black.name, b_ctrl_tag, b_caps))
-            .size(12)
-            .style(|_| text::Style {
-                color: Some(TEXT_PRIMARY)
-            })
-            .into(),
+        text(format!(
+            "● {} [{}]: {}",
+            game.player_black.name, b_ctrl_tag, b_caps
+        ))
+        .size(12)
+        .style(|_| text::Style {
+            color: Some(TEXT_PRIMARY),
+        })
+        .into(),
     ];
 
     if is_timed {
-        let b_badge = container(
-            text(format!("⏱ {b_clock_text}")).size(12).style(move |_| text::Style {
-                color: Some(if b_is_urgent { ACCENT_RED } else if b_is_active { ACCENT_GOLD } else { TEXT_PRIMARY }),
-            }),
-        )
-        .padding([2, 6])
-        .style(b_clock_style);
+        let b_badge =
+            container(
+                text(format!("⏱ {b_clock_text}"))
+                    .size(12)
+                    .style(move |_| text::Style {
+                        color: Some(if b_is_urgent {
+                            ACCENT_RED
+                        } else if b_is_active {
+                            ACCENT_GOLD
+                        } else {
+                            TEXT_PRIMARY
+                        }),
+                    }),
+            )
+            .padding([2, 6])
+            .style(b_clock_style);
         player_info_items.push(b_badge.into());
     }
 
     player_info_items.push(
-        text("|").size(12).style(|_| text::Style { color: Some(TEXT_MUTED) }).into(),
-    );
-
-    player_info_items.push(
-        text(format!("○ {} [{}]: {}", game.player_white.name, w_ctrl_tag, w_caps))
+        text("|")
             .size(12)
             .style(|_| text::Style {
-                color: Some(TEXT_PRIMARY)
+                color: Some(TEXT_MUTED),
             })
             .into(),
     );
 
+    player_info_items.push(
+        text(format!(
+            "○ {} [{}]: {}",
+            game.player_white.name, w_ctrl_tag, w_caps
+        ))
+        .size(12)
+        .style(|_| text::Style {
+            color: Some(TEXT_PRIMARY),
+        })
+        .into(),
+    );
+
     if is_timed {
-        let w_badge = container(
-            text(format!("⏱ {w_clock_text}")).size(12).style(move |_| text::Style {
-                color: Some(if w_is_urgent { ACCENT_RED } else if w_is_active { ACCENT_GOLD } else { TEXT_PRIMARY }),
-            }),
-        )
-        .padding([2, 6])
-        .style(w_clock_style);
+        let w_badge =
+            container(
+                text(format!("⏱ {w_clock_text}"))
+                    .size(12)
+                    .style(move |_| text::Style {
+                        color: Some(if w_is_urgent {
+                            ACCENT_RED
+                        } else if w_is_active {
+                            ACCENT_GOLD
+                        } else {
+                            TEXT_PRIMARY
+                        }),
+                    }),
+            )
+            .padding([2, 6])
+            .style(w_clock_style);
         player_info_items.push(w_badge.into());
     }
 
@@ -165,14 +204,14 @@ pub fn view_header<'a>(
         text(format!("(K: {:.1})", game.komi()))
             .size(11)
             .style(|_| text::Style {
-                color: Some(TEXT_MUTED)
+                color: Some(TEXT_MUTED),
             })
             .into(),
     );
 
     player_info_items.push(
         container(text(turn_text).size(12).style(|_| text::Style {
-            color: Some(ACCENT_GOLD)
+            color: Some(ACCENT_GOLD),
         }))
         .padding([2, 4])
         .into(),
@@ -188,9 +227,7 @@ pub fn view_header<'a>(
         player_info_items.push(pause_btn.into());
     }
 
-    let player_info = row(player_info_items)
-        .spacing(6)
-        .align_y(Alignment::Center);
+    let player_info = row(player_info_items).spacing(6).align_y(Alignment::Center);
 
     // 4. Engine Controls & Status
     let is_both_bots = matches!(game.player_black.controller, PlayerController::Engine(_))
@@ -213,8 +250,16 @@ pub fn view_header<'a>(
             || engine_mgr.status(EngineSlot::Black) != EngineStatus::Disconnected
             || engine_mgr.status(EngineSlot::White) != EngineStatus::Disconnected;
 
-        let btn_label = if is_running { "Stop Engine" } else { "Start Engine" };
-        let style = if is_running { danger_button } else { primary_button };
+        let btn_label = if is_running {
+            "Stop Engine"
+        } else {
+            "Start Engine"
+        };
+        let style = if is_running {
+            danger_button
+        } else {
+            primary_button
+        };
 
         button(text(btn_label).size(11))
             .padding([5, 8])
@@ -239,24 +284,34 @@ pub fn view_header<'a>(
         let w_status = engine_mgr.status(EngineSlot::White);
         let gen_status = engine_mgr.status(EngineSlot::General);
 
-        if b_status == EngineStatus::Thinking || w_status == EngineStatus::Thinking || gen_status == EngineStatus::Thinking {
-            text("Thinking...").size(11).style(|_| text::Style { color: Some(ACCENT_BLUE) })
+        if b_status == EngineStatus::Thinking
+            || w_status == EngineStatus::Thinking
+            || gen_status == EngineStatus::Thinking
+        {
+            text("Thinking...").size(11).style(|_| text::Style {
+                color: Some(ACCENT_BLUE),
+            })
         } else if is_bot_match_running {
-            text("Match Running").size(11).style(|_| text::Style { color: Some(ACCENT_GREEN) })
-        } else if b_status == EngineStatus::Idle || w_status == EngineStatus::Idle || gen_status == EngineStatus::Idle {
-            text("Engine Ready").size(11).style(|_| text::Style { color: Some(ACCENT_GREEN) })
+            text("Match Running").size(11).style(|_| text::Style {
+                color: Some(ACCENT_GREEN),
+            })
+        } else if b_status == EngineStatus::Idle
+            || w_status == EngineStatus::Idle
+            || gen_status == EngineStatus::Idle
+        {
+            text("Engine Ready").size(11).style(|_| text::Style {
+                color: Some(ACCENT_GREEN),
+            })
         } else {
-            text("Engine Stopped").size(11).style(|_| text::Style { color: Some(TEXT_MUTED) })
+            text("Engine Stopped").size(11).style(|_| text::Style {
+                color: Some(TEXT_MUTED),
+            })
         }
     };
 
-    let engine_row = row![
-        status_indicator,
-        engine_btn,
-        analysis_toggle_btn
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
+    let engine_row = row![status_indicator, engine_btn, analysis_toggle_btn]
+        .spacing(6)
+        .align_y(Alignment::Center);
 
     // Combined Header Row with responsive scrollable container
     let header_row = row![
@@ -272,7 +327,9 @@ pub fn view_header<'a>(
     .align_y(Alignment::Center);
 
     let scrollable_header = scrollable(header_row)
-        .direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default()))
+        .direction(scrollable::Direction::Horizontal(
+            scrollable::Scrollbar::default(),
+        ))
         .width(Length::Fill);
 
     container(scrollable_header)

@@ -179,4 +179,3 @@ pub enum Message {
     // --- Toast / Status Notifications ---
     DismissToast,
 }
-

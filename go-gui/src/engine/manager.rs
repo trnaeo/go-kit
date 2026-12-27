@@ -112,7 +112,10 @@ impl EngineManager {
             self.add_log(
                 Some(slot),
                 false,
-                format!("? [{}] Engine '{name}' process terminated or exited", slot.label()),
+                format!(
+                    "? [{}] Engine '{name}' process terminated or exited",
+                    slot.label()
+                ),
             );
         }
         if slot == EngineSlot::General {
@@ -154,9 +157,12 @@ impl EngineManager {
 
     /// Returns whether any engine process is currently active/connected.
     pub fn is_any_active(&self) -> bool {
-        self.processes
-            .values()
-            .any(|p| matches!(p.status, EngineStatus::Idle | EngineStatus::Thinking | EngineStatus::Connecting))
+        self.processes.values().any(|p| {
+            matches!(
+                p.status,
+                EngineStatus::Idle | EngineStatus::Thinking | EngineStatus::Connecting
+            )
+        })
     }
 
     /// Returns whether continuous AI analysis is currently enabled.
@@ -173,16 +179,38 @@ impl EngineManager {
     #[allow(dead_code)]
     pub fn active_profile_index(&self) -> Option<usize> {
         self.active_profile_index
-            .or_else(|| self.processes.get(&EngineSlot::General).map(|p| p.profile_index))
-            .or_else(|| self.processes.get(&EngineSlot::Black).map(|p| p.profile_index))
-            .or_else(|| self.processes.get(&EngineSlot::White).map(|p| p.profile_index))
+            .or_else(|| {
+                self.processes
+                    .get(&EngineSlot::General)
+                    .map(|p| p.profile_index)
+            })
+            .or_else(|| {
+                self.processes
+                    .get(&EngineSlot::Black)
+                    .map(|p| p.profile_index)
+            })
+            .or_else(|| {
+                self.processes
+                    .get(&EngineSlot::White)
+                    .map(|p| p.profile_index)
+            })
     }
 
     /// Returns the profile name for the primary running engine.
     pub fn active_profile_name(&self) -> Option<String> {
-        self.processes.get(&EngineSlot::General).map(|p| p.profile_name.clone())
-            .or_else(|| self.processes.get(&EngineSlot::Black).map(|p| p.profile_name.clone()))
-            .or_else(|| self.processes.get(&EngineSlot::White).map(|p| p.profile_name.clone()))
+        self.processes
+            .get(&EngineSlot::General)
+            .map(|p| p.profile_name.clone())
+            .or_else(|| {
+                self.processes
+                    .get(&EngineSlot::Black)
+                    .map(|p| p.profile_name.clone())
+            })
+            .or_else(|| {
+                self.processes
+                    .get(&EngineSlot::White)
+                    .map(|p| p.profile_name.clone())
+            })
     }
 
     /// Sets the primary active profile index.
@@ -253,12 +281,20 @@ impl EngineManager {
                 self.add_log(
                     Some(slot),
                     false,
-                    format!("--- [{}] Engine '{}' started successfully ---", slot.label(), profile.name),
+                    format!(
+                        "--- [{}] Engine '{}' started successfully ---",
+                        slot.label(),
+                        profile.name
+                    ),
                 );
                 Ok(())
             }
             Err(e) => {
-                let err_msg = format!("Failed to start [{}] engine '{}': {e}", slot.label(), profile.name);
+                let err_msg = format!(
+                    "Failed to start [{}] engine '{}': {e}",
+                    slot.label(),
+                    profile.name
+                );
                 self.add_log(Some(slot), false, format!("--- Error: {err_msg} ---"));
                 Err(err_msg)
             }
@@ -275,7 +311,11 @@ impl EngineManager {
         if let Some(mut proc) = self.processes.remove(&slot) {
             let _ = proc.command_tx.send(GtpCommand::Quit);
             let _ = proc.handle.shutdown();
-            self.add_log(Some(slot), false, format!("--- [{}] Engine stopped ---", slot.label()));
+            self.add_log(
+                Some(slot),
+                false,
+                format!("--- [{}] Engine stopped ---", slot.label()),
+            );
         }
     }
 
