@@ -3,9 +3,9 @@ use crate::color::{Color, Move};
 use crate::coord::Point;
 use crate::game::time::{ClockEvent, PlayerClock, TimeControl};
 use crate::rules::ruleset::RuleSet;
-use crate::rules::scoring::{score_board, ScoreResult};
+use crate::rules::scoring::{ScoreResult, score_board};
 use crate::rules::validator::validate_move;
-use crate::sgf::parser::{parse_sgf, SgfParseError};
+use crate::sgf::parser::{SgfParseError, parse_sgf};
 use crate::sgf::serializer::serialize_sgf;
 use crate::tree::arena::GameTree;
 use crate::tree::node::{NodeId, PropertyKey, PropertyValue};
@@ -34,9 +34,12 @@ impl<const N: usize, const WORDS: usize> Game<N, WORDS> {
         let time_control = TimeControl::default();
 
         let mut tree = GameTree::new();
-        tree.root_mut().set_property(PropertyKey::SZ, PropertyValue::Single(N.to_string()));
-        tree.root_mut().set_property(PropertyKey::KM, PropertyValue::Single(format!("{komi:.1}")));
-        tree.root_mut().set_property(PropertyKey::RU, PropertyValue::Single(ruleset.to_string()));
+        tree.root_mut()
+            .set_property(PropertyKey::SZ, PropertyValue::Single(N.to_string()));
+        tree.root_mut()
+            .set_property(PropertyKey::KM, PropertyValue::Single(format!("{komi:.1}")));
+        tree.root_mut()
+            .set_property(PropertyKey::RU, PropertyValue::Single(ruleset.to_string()));
 
         Self {
             board,
@@ -57,8 +60,12 @@ impl<const N: usize, const WORDS: usize> Game<N, WORDS> {
         let mut g = Self::new();
         g.ruleset = ruleset;
         g.komi = komi;
-        g.tree.root_mut().set_property(PropertyKey::KM, PropertyValue::Single(format!("{komi:.1}")));
-        g.tree.root_mut().set_property(PropertyKey::RU, PropertyValue::Single(ruleset.to_string()));
+        g.tree
+            .root_mut()
+            .set_property(PropertyKey::KM, PropertyValue::Single(format!("{komi:.1}")));
+        g.tree
+            .root_mut()
+            .set_property(PropertyKey::RU, PropertyValue::Single(ruleset.to_string()));
         g
     }
 
@@ -73,10 +80,14 @@ impl<const N: usize, const WORDS: usize> Game<N, WORDS> {
         self.clock_white = PlayerClock::new(time_control);
 
         if let Some(tm) = time_control.to_sgf_tm() {
-            self.tree.root_mut().set_property(PropertyKey::TM, PropertyValue::Single(tm));
+            self.tree
+                .root_mut()
+                .set_property(PropertyKey::TM, PropertyValue::Single(tm));
         }
         if let Some(ot) = time_control.to_sgf_ot() {
-            self.tree.root_mut().set_property(PropertyKey::OT, PropertyValue::Single(ot));
+            self.tree
+                .root_mut()
+                .set_property(PropertyKey::OT, PropertyValue::Single(ot));
         }
     }
 
@@ -87,7 +98,10 @@ impl<const N: usize, const WORDS: usize> Game<N, WORDS> {
 
         // Extract root properties if present
         let root = tree.root();
-        if let Some(km) = root.get_property_str(&PropertyKey::KM).and_then(|s| s.parse::<f32>().ok()) {
+        if let Some(km) = root
+            .get_property_str(&PropertyKey::KM)
+            .and_then(|s| s.parse::<f32>().ok())
+        {
             game.komi = km;
         }
         if let Some(ru_str) = root.get_property_str(&PropertyKey::RU) {
@@ -100,7 +114,12 @@ impl<const N: usize, const WORDS: usize> Game<N, WORDS> {
         game.set_time_control(tc);
 
         game.tree = tree;
-        let last_mainline_node = game.tree.mainline().last().map(|n| n.id).unwrap_or(game.tree.root);
+        let last_mainline_node = game
+            .tree
+            .mainline()
+            .last()
+            .map(|n| n.id)
+            .unwrap_or(game.tree.root);
         game.navigate_to(last_mainline_node);
 
         game
@@ -189,15 +208,27 @@ impl<const N: usize, const WORDS: usize> Game<N, WORDS> {
             if let Some(node) = self.tree.get_node_mut(new_node_id) {
                 match current_color {
                     Color::Black => {
-                        node.set_property(PropertyKey::BL, PropertyValue::Single(format!("{:.1}", time_left)));
+                        node.set_property(
+                            PropertyKey::BL,
+                            PropertyValue::Single(format!("{:.1}", time_left)),
+                        );
                         if let Some(ob) = ot_count {
-                            node.set_property(PropertyKey::OB, PropertyValue::Single(ob.to_string()));
+                            node.set_property(
+                                PropertyKey::OB,
+                                PropertyValue::Single(ob.to_string()),
+                            );
                         }
                     }
                     Color::White => {
-                        node.set_property(PropertyKey::WL, PropertyValue::Single(format!("{:.1}", time_left)));
+                        node.set_property(
+                            PropertyKey::WL,
+                            PropertyValue::Single(format!("{:.1}", time_left)),
+                        );
                         if let Some(ow) = ot_count {
-                            node.set_property(PropertyKey::OW, PropertyValue::Single(ow.to_string()));
+                            node.set_property(
+                                PropertyKey::OW,
+                                PropertyValue::Single(ow.to_string()),
+                            );
                         }
                     }
                 }
@@ -232,7 +263,9 @@ impl<const N: usize, const WORDS: usize> Game<N, WORDS> {
         self.clock_white.pause();
         let winner = player.opponent().to_char();
         let res_str = format!("{winner}+R");
-        self.tree.root_mut().set_property(PropertyKey::RE, PropertyValue::Single(res_str));
+        self.tree
+            .root_mut()
+            .set_property(PropertyKey::RE, PropertyValue::Single(res_str));
     }
 
     pub fn timeout(&mut self, player: Color) {
@@ -241,7 +274,9 @@ impl<const N: usize, const WORDS: usize> Game<N, WORDS> {
         self.clock_white.pause();
         let winner = player.opponent().to_char();
         let res_str = format!("{winner}+T");
-        self.tree.root_mut().set_property(PropertyKey::RE, PropertyValue::Single(res_str));
+        self.tree
+            .root_mut()
+            .set_property(PropertyKey::RE, PropertyValue::Single(res_str));
     }
 
     pub fn score(&self) -> ScoreResult<WORDS> {
@@ -518,4 +553,3 @@ mod tests {
         );
     }
 }
-

@@ -246,7 +246,11 @@ pub struct EngineProfile {
 }
 
 impl EngineProfile {
-    pub fn new(name: impl Into<String>, executable: impl Into<String>, args: impl Into<String>) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        executable: impl Into<String>,
+        args: impl Into<String>,
+    ) -> Self {
         Self {
             name: name.into(),
             executable: executable.into(),

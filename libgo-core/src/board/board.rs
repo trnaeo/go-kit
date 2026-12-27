@@ -1,10 +1,10 @@
-use std::fmt;
 use crate::bitboard::bitboard::BitBoard;
 use crate::bitboard::masks::BoardMasks;
 use crate::board::chain::{chain_liberties, find_captured_stones, find_chain};
 use crate::board::zobrist::ZOBRIST;
 use crate::color::{Color, Move};
 use crate::coord::{CoordError, Point};
+use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IllegalMoveError {
@@ -238,12 +238,8 @@ impl<const N: usize, const WORDS: usize> Board<N, WORDS> {
 
                 // Find and remove captured opponent stones
                 let empty_after = self.empty();
-                let captured = find_captured_stones(
-                    idx,
-                    self.stones(opp_turn),
-                    empty_after,
-                    &self.masks,
-                );
+                let captured =
+                    find_captured_stones(idx, self.stones(opp_turn), empty_after, &self.masks);
 
                 let cap_count = captured.count_ones();
                 if cap_count > 0 {
@@ -373,7 +369,11 @@ impl<const N: usize, const WORDS: usize> fmt::Debug for Board<N, WORDS> {
             }
             writeln!(f)?;
         }
-        writeln!(f, "Prisoners: Black={}, White={}", self.prisoners_black, self.prisoners_white)?;
+        writeln!(
+            f,
+            "Prisoners: Black={}, White={}",
+            self.prisoners_black, self.prisoners_white
+        )?;
         if let Some(ko) = self.ko_point {
             writeln!(f, "Ko point: {ko}")?;
         }
@@ -424,7 +424,10 @@ mod tests {
 
         // Black immediately trying to recapture at (2, 1) should be forbidden by Ko rule
         let illegal_ko = board.play_move(Move::Place(Point::new(2, 1)));
-        assert_eq!(illegal_ko, Err(IllegalMoveError::KoViolation(Point::new(2, 1))));
+        assert_eq!(
+            illegal_ko,
+            Err(IllegalMoveError::KoViolation(Point::new(2, 1)))
+        );
 
         // Black passes, now white plays elsewhere, then black can play at (2, 1)
         board.play_move(Move::Pass).unwrap();

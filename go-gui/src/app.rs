@@ -11,18 +11,18 @@ use libgo_core::rules::RuleSet;
 use libgo_core::tree::{NodeId, PropertyKey, PropertyValue};
 use libgo_engine::{GtpCommand, GtpResponse};
 
-use crate::config::{load_config, save_config, AppConfig, EngineProfile};
+use crate::config::{AppConfig, EngineProfile, load_config, save_config};
 use crate::engine::{
-    engine_subscription, test_engine_connection, AnalysisTracker, EngineManager, EngineSlot,
-    EngineStatus,
+    AnalysisTracker, EngineManager, EngineSlot, EngineStatus, engine_subscription,
+    test_engine_connection,
 };
 use crate::game::{ActiveGame, PlayerController, PlayerInfo};
 use crate::messages::{AppMode, ConfigCategory, EditTool, Message};
-use crate::styles::{card_container, dark_window_container, TEXT_PRIMARY};
+use crate::styles::{TEXT_PRIMARY, card_container, dark_window_container};
 use crate::util::coord::{core_to_widget, gtp_to_widget, widget_to_gtp};
 use crate::util::file_dialog::{pick_engine_executable, pick_sgf_open, pick_sgf_save};
 use crate::views::{
-    view_config, view_edit, view_header, view_play, ConfigState, EditState, PlayState,
+    ConfigState, EditState, PlayState, view_config, view_edit, view_header, view_play,
 };
 
 /// Central state of the `go-gui` application following the Elm Architecture.
@@ -83,7 +83,8 @@ impl Default for GoGuiApp {
             analysis_tracker: AnalysisTracker::default(),
             last_clock_tick: None,
         };
-        app.engine_mgr.set_debug_logging(app.config.system.debug_gtp_logging);
+        app.engine_mgr
+            .set_debug_logging(app.config.system.debug_gtp_logging);
         app.update_live_evaluation();
         app.edit_state.chart_data = go_chart_widget::ChartData::from_game_tree(app.game.tree());
         app
@@ -131,9 +132,7 @@ impl GoGuiApp {
                     self.update_hover_preview();
                     Task::none()
                 }
-                BoardEvent::Clicked { point, .. } => {
-                    self.handle_board_click(point)
-                }
+                BoardEvent::Clicked { point, .. } => self.handle_board_click(point),
                 BoardEvent::DragEnded { from, to, .. } => {
                     if from != to {
                         self.board_data.shapes.push(FreehandShape::Arrow {
@@ -154,7 +153,9 @@ impl GoGuiApp {
             Message::Pass => {
                 let current_turn = self.game.current_turn();
                 let departing_node = self.game.tree().current;
-                let engine_name = self.engine_mgr.active_profile_name()
+                let engine_name = self
+                    .engine_mgr
+                    .active_profile_name()
                     .unwrap_or_else(|| "KataGo (Default)".to_string());
                 self.analysis_tracker.commit_current_evaluation(
                     self.game.tree_mut(),
@@ -219,15 +220,14 @@ impl GoGuiApp {
 
                 if self.engine_mgr.is_any_running() {
                     self.engine_mgr.broadcast_command(GtpCommand::ClearBoard);
-                    self.engine_mgr.broadcast_command(GtpCommand::BoardSize(self.game.board_size() as u8));
+                    self.engine_mgr
+                        .broadcast_command(GtpCommand::BoardSize(self.game.board_size() as u8));
                 }
                 self.trigger_ai_analysis_if_active();
                 Task::none()
             }
 
-            Message::OpenSgfPrompt => {
-                Task::perform(pick_sgf_open(), Message::SgfFileOpened)
-            }
+            Message::OpenSgfPrompt => Task::perform(pick_sgf_open(), Message::SgfFileOpened),
 
             Message::SgfFileOpened(path_opt) => {
                 if let Some(path) = path_opt {
@@ -238,7 +238,10 @@ impl GoGuiApp {
                                 self.board_cache.clear();
                                 self.sync_board_presentation();
                                 self.is_bot_match_running = false;
-                                self.set_toast(format!("SGF loaded successfully: {:?}", path.file_name().unwrap_or_default()));
+                                self.set_toast(format!(
+                                    "SGF loaded successfully: {:?}",
+                                    path.file_name().unwrap_or_default()
+                                ));
                                 for slot in self.engine_mgr.active_slots() {
                                     self.sync_engine_slot_with_game(slot);
                                 }
@@ -260,7 +263,10 @@ impl GoGuiApp {
                 if let Some(path) = path_opt {
                     let sgf_content = self.game.to_sgf();
                     match fs::write(&path, sgf_content) {
-                        Ok(_) => self.set_toast(format!("SGF saved: {:?}", path.file_name().unwrap_or_default())),
+                        Ok(_) => self.set_toast(format!(
+                            "SGF saved: {:?}",
+                            path.file_name().unwrap_or_default()
+                        )),
                         Err(e) => self.set_toast(format!("Save error: {e}")),
                     }
                 }
@@ -288,12 +294,20 @@ impl GoGuiApp {
             }
 
             Message::JumpToEnd => {
-                let last_id = self.game.tree().mainline().last().map(|n| n.id).unwrap_or(self.game.tree().root);
+                let last_id = self
+                    .game
+                    .tree()
+                    .mainline()
+                    .last()
+                    .map(|n| n.id)
+                    .unwrap_or(self.game.tree().root);
                 self.update(Message::NavigateTo(last_id))
             }
 
             Message::StepForward => {
-                if let Some(first_child) = self.game.tree().nodes[self.game.tree().current.0].first_child {
+                if let Some(first_child) =
+                    self.game.tree().nodes[self.game.tree().current.0].first_child
+                {
                     self.update(Message::NavigateTo(first_child))
                 } else {
                     Task::none()
@@ -339,11 +353,16 @@ impl GoGuiApp {
 
             Message::StartEngine(idx) => {
                 if let Some(profile) = self.config.engines.get(idx).cloned() {
-                    let _ = self.engine_mgr.start_slot(EngineSlot::General, idx, &profile);
+                    let _ = self
+                        .engine_mgr
+                        .start_slot(EngineSlot::General, idx, &profile);
                     self.sync_engine_slot_with_game(EngineSlot::General);
                     self.engine_mgr.set_continuous_analyzing(true);
                     self.trigger_ai_analysis_if_active();
-                    self.set_toast(format!("Engine '{}' started (Analysis Active).", profile.name));
+                    self.set_toast(format!(
+                        "Engine '{}' started (Analysis Active).",
+                        profile.name
+                    ));
                 }
                 Task::none()
             }
@@ -364,7 +383,9 @@ impl GoGuiApp {
                     if !self.engine_mgr.is_slot_running(EngineSlot::General) {
                         let idx = self.config.active_engine_index.unwrap_or(0);
                         if let Some(profile) = self.config.engines.get(idx).cloned() {
-                            let _ = self.engine_mgr.start_slot(EngineSlot::General, idx, &profile);
+                            let _ = self
+                                .engine_mgr
+                                .start_slot(EngineSlot::General, idx, &profile);
                         }
                     }
                     if self.engine_mgr.is_slot_running(EngineSlot::General) {
@@ -423,7 +444,9 @@ impl GoGuiApp {
                 if self.engine_mgr.is_slot_running(slot) {
                     self.engine_mgr.set_status(slot, EngineStatus::Thinking);
                     let gtp_color = stone_color_to_gtp(color);
-                    let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::GenMove(gtp_color));
+                    let _ = self
+                        .engine_mgr
+                        .send_slot_command(slot, GtpCommand::GenMove(gtp_color));
                 }
                 Task::none()
             }
@@ -441,7 +464,9 @@ impl GoGuiApp {
                                 libgo_gtp::Vertex::Pass => {
                                     let current_turn = self.game.current_turn();
                                     let departing_node = self.game.tree().current;
-                                    let engine_name = self.engine_mgr.active_profile_name()
+                                    let engine_name = self
+                                        .engine_mgr
+                                        .active_profile_name()
                                         .unwrap_or_else(|| "KataGo (Default)".to_string());
                                     self.analysis_tracker.commit_current_evaluation(
                                         self.game.tree_mut(),
@@ -455,9 +480,15 @@ impl GoGuiApp {
                                     self.sync_board_presentation();
                                     self.set_toast(format!("Bot ({slot:?}) played Pass."));
                                     // Forward pass ONLY to other engines, NOT to slot that generated it!
-                                    self.forward_move_to_engines(Some(slot), current_turn, libgo_gtp::Vertex::Pass);
+                                    self.forward_move_to_engines(
+                                        Some(slot),
+                                        current_turn,
+                                        libgo_gtp::Vertex::Pass,
+                                    );
                                     self.trigger_ai_analysis_if_active();
-                                    if self.game.is_game_over() || self.game.consecutive_passes() >= 2 {
+                                    if self.game.is_game_over()
+                                        || self.game.consecutive_passes() >= 2
+                                    {
                                         return self.enter_scoring_phase();
                                     }
                                     return self.trigger_next_bot_move_if_needed();
@@ -471,10 +502,14 @@ impl GoGuiApp {
                                     return Task::none();
                                 }
                                 libgo_gtp::Vertex::Point(..) => {
-                                    if let Some(widget_pt) = gtp_to_widget(&vertex, self.game.board_size()) {
+                                    if let Some(widget_pt) =
+                                        gtp_to_widget(&vertex, self.game.board_size())
+                                    {
                                         let current_turn = self.game.current_turn();
                                         let departing_node = self.game.tree().current;
-                                        let engine_name = self.engine_mgr.active_profile_name()
+                                        let engine_name = self
+                                            .engine_mgr
+                                            .active_profile_name()
                                             .unwrap_or_else(|| "KataGo (Default)".to_string());
                                         self.analysis_tracker.commit_current_evaluation(
                                             self.game.tree_mut(),
@@ -487,7 +522,11 @@ impl GoGuiApp {
                                             self.board_cache.invalidate_stones();
                                             self.sync_board_presentation();
                                             // Forward move ONLY to other engines, NOT to slot that generated it!
-                                            self.forward_move_to_engines(Some(slot), current_turn, vertex);
+                                            self.forward_move_to_engines(
+                                                Some(slot),
+                                                current_turn,
+                                                vertex,
+                                            );
                                             self.trigger_ai_analysis_if_active();
                                             return self.trigger_next_bot_move_if_needed();
                                         }
@@ -498,7 +537,8 @@ impl GoGuiApp {
                     }
                     GtpResponse::Error { message, .. } => {
                         self.engine_mgr.set_status(slot, EngineStatus::Idle);
-                        self.engine_mgr.add_log(Some(slot), false, format!("Error: {message}"));
+                        self.engine_mgr
+                            .add_log(Some(slot), false, format!("Error: {message}"));
                     }
                     GtpResponse::Analyze(info) => {
                         self.handle_ai_analysis(info);
@@ -606,15 +646,24 @@ impl GoGuiApp {
                 if !self.engine_mgr.is_slot_running(EngineSlot::General) {
                     let idx = self.config.active_engine_index.unwrap_or(0);
                     if let Some(profile) = self.config.engines.get(idx).cloned() {
-                        let _ = self.engine_mgr.start_slot(EngineSlot::General, idx, &profile);
+                        let _ = self
+                            .engine_mgr
+                            .start_slot(EngineSlot::General, idx, &profile);
                     }
                 }
                 self.engine_mgr.set_continuous_analyzing(true);
-                if let Some(first_task) = self.analysis_tracker.start_batch_analysis(self.game.tree(), visits) {
+                if let Some(first_task) = self
+                    .analysis_tracker
+                    .start_batch_analysis(self.game.tree(), visits)
+                {
                     let total = self.analysis_tracker.batch_progress().total_steps;
                     self.set_toast(format!("Batch Analysis started (0/{total} nodes)..."));
                     self.sync_engine_slot_to_node(EngineSlot::General, first_task.node_id);
-                    let color_str = if first_task.color_to_analyze == StoneColor::Black { "B" } else { "W" };
+                    let color_str = if first_task.color_to_analyze == StoneColor::Black {
+                        "B"
+                    } else {
+                        "W"
+                    };
                     let _ = self.engine_mgr.send_slot_raw(
                         EngineSlot::General,
                         &format!("kata-analyze {color_str} 20 ownership true"),
@@ -637,7 +686,10 @@ impl GoGuiApp {
             Message::EngineDisconnected(slot) => {
                 self.engine_mgr.notify_disconnected(slot);
                 self.is_bot_match_running = false;
-                self.set_toast(format!("Go engine [{}] process disconnected or exited.", slot.label()));
+                self.set_toast(format!(
+                    "Go engine [{}] process disconnected or exited.",
+                    slot.label()
+                ));
                 Task::none()
             }
 
@@ -670,9 +722,7 @@ impl GoGuiApp {
                 Task::none()
             }
 
-            Message::SelectTreeNode(node_id) => {
-                self.update(Message::NavigateTo(node_id))
-            }
+            Message::SelectTreeNode(node_id) => self.update(Message::NavigateTo(node_id)),
 
             Message::PvMoveHovered(point_opt) => {
                 if let Some(pt) = point_opt {
@@ -732,7 +782,8 @@ impl GoGuiApp {
                 self.game.set_komi(self.edit_state.komi);
                 self.game.set_handicap(self.edit_state.handicap);
                 self.game.set_ruleset(&self.edit_state.ruleset);
-                self.game.set_time_control(self.edit_state.to_time_control());
+                self.game
+                    .set_time_control(self.edit_state.to_time_control());
                 self.game.set_player_black(PlayerInfo::new(
                     &self.edit_state.player_black_name,
                     &self.edit_state.player_black_rank,
@@ -748,7 +799,9 @@ impl GoGuiApp {
                 for slot in self.engine_mgr.active_slots() {
                     self.sync_engine_slot_with_game(slot);
                 }
-                self.set_toast("Game rules, time control & player info applied and synced to SGF.".to_string());
+                self.set_toast(
+                    "Game rules, time control & player info applied and synced to SGF.".to_string(),
+                );
                 Task::none()
             }
 
@@ -759,11 +812,9 @@ impl GoGuiApp {
             }
 
             Message::AddEngineProfile => {
-                self.config.engines.push(EngineProfile::new(
-                    "New Engine",
-                    "katago",
-                    "gtp",
-                ));
+                self.config
+                    .engines
+                    .push(EngineProfile::new("New Engine", "katago", "gtp"));
                 self.config_state.engine_test_results.push(None);
                 let _ = save_config(&self.config);
                 Task::none()
@@ -872,34 +923,43 @@ impl GoGuiApp {
             }
 
             Message::ToggleShowScoreEstimation => {
-                self.config.appearance.show_score_estimation = !self.config.appearance.show_score_estimation;
+                self.config.appearance.show_score_estimation =
+                    !self.config.appearance.show_score_estimation;
                 let _ = save_config(&self.config);
                 Task::none()
             }
 
             Message::ToggleShowWinrateGauge => {
-                self.config.appearance.show_winrate_gauge = !self.config.appearance.show_winrate_gauge;
+                self.config.appearance.show_winrate_gauge =
+                    !self.config.appearance.show_winrate_gauge;
                 let _ = save_config(&self.config);
                 Task::none()
             }
 
             Message::ToggleRecordAnalysisInPlay => {
-                self.config.system.record_analysis_in_play = !self.config.system.record_analysis_in_play;
+                self.config.system.record_analysis_in_play =
+                    !self.config.system.record_analysis_in_play;
                 let _ = save_config(&self.config);
                 Task::none()
             }
 
             Message::ToggleRecordInternalScore => {
-                self.config.system.record_internal_score_if_no_ai = !self.config.system.record_internal_score_if_no_ai;
+                self.config.system.record_internal_score_if_no_ai =
+                    !self.config.system.record_internal_score_if_no_ai;
                 let _ = save_config(&self.config);
                 Task::none()
             }
 
             Message::ToggleDebugGtpLogging => {
                 self.config.system.debug_gtp_logging = !self.config.system.debug_gtp_logging;
-                self.engine_mgr.set_debug_logging(self.config.system.debug_gtp_logging);
+                self.engine_mgr
+                    .set_debug_logging(self.config.system.debug_gtp_logging);
                 let _ = save_config(&self.config);
-                let status = if self.config.system.debug_gtp_logging { "enabled" } else { "disabled" };
+                let status = if self.config.system.debug_gtp_logging {
+                    "enabled"
+                } else {
+                    "disabled"
+                };
                 self.set_toast(format!("Verbose GTP Debug Logging {status}."));
                 Task::none()
             }
@@ -907,7 +967,8 @@ impl GoGuiApp {
             Message::ChartEvent(event) => {
                 match event {
                     go_chart_widget::ChartEvent::Clicked(move_num) => {
-                        let chart_data = go_chart_widget::ChartData::from_game_tree(self.game.tree());
+                        let chart_data =
+                            go_chart_widget::ChartData::from_game_tree(self.game.tree());
                         if let Some(pt) = chart_data.find_by_move(move_num) {
                             if let Some(node_idx) = pt.node_id {
                                 return self.update(Message::NavigateTo(NodeId(node_idx)));
@@ -955,15 +1016,21 @@ impl GoGuiApp {
             }
 
             Message::EstimateScore => {
-                let engine_active_opt = self.config.active_engine_index.and_then(|idx| self.config.engines.get(idx));
+                let engine_active_opt = self
+                    .config
+                    .active_engine_index
+                    .and_then(|idx| self.config.engines.get(idx));
                 if self.engine_mgr.is_any_running() {
                     if let Some(profile) = engine_active_opt {
-                        self.edit_state.scoring_source = crate::views::play::ScoringSource::AiEngine(profile.name.clone());
+                        self.edit_state.scoring_source =
+                            crate::views::play::ScoringSource::AiEngine(profile.name.clone());
                     } else {
-                        self.edit_state.scoring_source = crate::views::play::ScoringSource::InternalEngine;
+                        self.edit_state.scoring_source =
+                            crate::views::play::ScoringSource::InternalEngine;
                     }
                 } else {
-                    self.edit_state.scoring_source = crate::views::play::ScoringSource::InternalEngine;
+                    self.edit_state.scoring_source =
+                        crate::views::play::ScoringSource::InternalEngine;
                 }
 
                 let score = self.game.score_position(&[]);
@@ -974,22 +1041,26 @@ impl GoGuiApp {
                 Task::none()
             }
 
-            Message::ToggleDeadStone(point) => {
-                self.toggle_dead_stone(point)
-            }
+            Message::ToggleDeadStone(point) => self.toggle_dead_stone(point),
 
             Message::AcceptGameScore => {
                 match self.mode {
                     AppMode::Play => {
                         if let Some(ref score) = self.play_state.score_result.clone() {
                             self.game.apply_score_to_sgf(&score);
-                            self.set_toast(format!("Score accepted & saved to SGF: {}", score.result_str));
+                            self.set_toast(format!(
+                                "Score accepted & saved to SGF: {}",
+                                score.result_str
+                            ));
                         }
                     }
                     AppMode::Edit => {
                         if let Some(ref score) = self.edit_state.score_estimation.clone() {
                             self.game.apply_score_to_sgf(&score);
-                            self.set_toast(format!("Estimated score saved to SGF: {}", score.result_str));
+                            self.set_toast(format!(
+                                "Estimated score saved to SGF: {}",
+                                score.result_str
+                            ));
                         }
                     }
                     AppMode::Config => {}
@@ -1006,9 +1077,7 @@ impl GoGuiApp {
                 Task::none()
             }
 
-            Message::TriggerManualScoring => {
-                self.enter_scoring_phase()
-            }
+            Message::TriggerManualScoring => self.enter_scoring_phase(),
 
             Message::DismissToast => {
                 self.toast_message = None;
@@ -1028,14 +1097,20 @@ impl GoGuiApp {
                 if let Some((color, event)) = self.game.tick_clock(delta) {
                     match event {
                         libgo_core::ClockEvent::Timeout => {
-                            self.set_toast(format!("Time Out! {:?} lost the match on time.", color));
+                            self.set_toast(format!(
+                                "Time Out! {:?} lost the match on time.",
+                                color
+                            ));
                             self.sync_board_presentation();
                         }
                         libgo_core::ClockEvent::EnteredOvertime => {
                             self.set_toast(format!("{:?} entered Overtime / Byo-yomi!", color));
                         }
                         libgo_core::ClockEvent::ByoYomiPeriodUsed { periods_left } => {
-                            self.set_toast(format!("{:?} byo-yomi period used ({} remaining)", color, periods_left));
+                            self.set_toast(format!(
+                                "{:?} byo-yomi period used ({} remaining)",
+                                color, periods_left
+                            ));
                         }
                     }
                 }
@@ -1205,9 +1280,9 @@ impl GoGuiApp {
         // Toast message banner at bottom if present
         if let Some(ref toast) = self.toast_message {
             let toast_bar = container(
-                row![
-                    text(toast).size(13).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
-                ]
+                row![text(toast).size(13).style(|_| text::Style {
+                    color: Some(TEXT_PRIMARY)
+                }),]
                 .padding([6, 16]),
             )
             .style(card_container);
@@ -1232,12 +1307,16 @@ impl GoGuiApp {
                 let player_info = self.game.player_info(current_turn);
 
                 // If currently controlled by Engine, ignore human board click
-                if matches!(player_info.controller, PlayerController::Engine(_)) && self.is_bot_match_running {
+                if matches!(player_info.controller, PlayerController::Engine(_))
+                    && self.is_bot_match_running
+                {
                     return Task::none();
                 }
 
                 let departing_node = self.game.tree().current;
-                let engine_name = self.engine_mgr.active_profile_name()
+                let engine_name = self
+                    .engine_mgr
+                    .active_profile_name()
                     .unwrap_or_else(|| "KataGo (Default)".to_string());
                 self.analysis_tracker.commit_current_evaluation(
                     self.game.tree_mut(),
@@ -1296,7 +1375,8 @@ impl GoGuiApp {
                         let label = self.edit_state.next_letter.to_string();
                         self.game.apply_marker(point, Marker::Text(label));
                         if self.edit_state.next_letter < 'Z' {
-                            self.edit_state.next_letter = (self.edit_state.next_letter as u8 + 1) as char;
+                            self.edit_state.next_letter =
+                                (self.edit_state.next_letter as u8 + 1) as char;
                         } else {
                             self.edit_state.next_letter = 'A';
                         }
@@ -1329,11 +1409,15 @@ impl GoGuiApp {
         match (b_ctrl, w_ctrl) {
             (PlayerController::Engine(b_idx), PlayerController::Engine(w_idx)) => {
                 if let Some(b_profile) = self.config.engines.get(b_idx).cloned() {
-                    let _ = self.engine_mgr.start_slot(EngineSlot::Black, b_idx, &b_profile);
+                    let _ = self
+                        .engine_mgr
+                        .start_slot(EngineSlot::Black, b_idx, &b_profile);
                     self.sync_engine_slot_with_game(EngineSlot::Black);
                 }
                 if let Some(w_profile) = self.config.engines.get(w_idx).cloned() {
-                    let _ = self.engine_mgr.start_slot(EngineSlot::White, w_idx, &w_profile);
+                    let _ = self
+                        .engine_mgr
+                        .start_slot(EngineSlot::White, w_idx, &w_profile);
                     self.sync_engine_slot_with_game(EngineSlot::White);
                 }
             }
@@ -1368,9 +1452,15 @@ impl GoGuiApp {
 
     fn sync_engine_slot_to_node(&mut self, slot: EngineSlot, target_node: NodeId) {
         let board_size = self.game.board_size();
-        let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::BoardSize(board_size as u8));
-        let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::ClearBoard);
-        let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Komi(self.game.komi()));
+        let _ = self
+            .engine_mgr
+            .send_slot_command(slot, GtpCommand::BoardSize(board_size as u8));
+        let _ = self
+            .engine_mgr
+            .send_slot_command(slot, GtpCommand::ClearBoard);
+        let _ = self
+            .engine_mgr
+            .send_slot_command(slot, GtpCommand::Komi(self.game.komi()));
 
         // Collect path from root to target_node in GameTree
         let mut path = Vec::new();
@@ -1390,7 +1480,10 @@ impl GoGuiApp {
                     if let Ok(core_pt) = CorePoint::from_sgf(sgf_pt) {
                         let widget_pt = core_to_widget(core_pt);
                         if let Some(vertex) = widget_to_gtp(widget_pt, board_size) {
-                            let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::Black, vertex));
+                            let _ = self.engine_mgr.send_slot_command(
+                                slot,
+                                GtpCommand::Play(libgo_gtp::Color::Black, vertex),
+                            );
                         }
                     }
                 }
@@ -1402,7 +1495,10 @@ impl GoGuiApp {
                     if let Ok(core_pt) = CorePoint::from_sgf(sgf_pt) {
                         let widget_pt = core_to_widget(core_pt);
                         if let Some(vertex) = widget_to_gtp(widget_pt, board_size) {
-                            let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::White, vertex));
+                            let _ = self.engine_mgr.send_slot_command(
+                                slot,
+                                GtpCommand::Play(libgo_gtp::Color::White, vertex),
+                            );
                         }
                     }
                 }
@@ -1411,11 +1507,17 @@ impl GoGuiApp {
             // 3. Black move (B)
             if let Some(mv_str) = node.get_property_str(&PropertyKey::B) {
                 if mv_str.is_empty() || mv_str == "tt" && board_size <= 19 {
-                    let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::Black, libgo_gtp::Vertex::Pass));
+                    let _ = self.engine_mgr.send_slot_command(
+                        slot,
+                        GtpCommand::Play(libgo_gtp::Color::Black, libgo_gtp::Vertex::Pass),
+                    );
                 } else if let Ok(core_pt) = CorePoint::from_sgf(mv_str) {
                     let widget_pt = core_to_widget(core_pt);
                     if let Some(vertex) = widget_to_gtp(widget_pt, board_size) {
-                        let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::Black, vertex));
+                        let _ = self.engine_mgr.send_slot_command(
+                            slot,
+                            GtpCommand::Play(libgo_gtp::Color::Black, vertex),
+                        );
                     }
                 }
             }
@@ -1423,11 +1525,17 @@ impl GoGuiApp {
             // 4. White move (W)
             if let Some(mv_str) = node.get_property_str(&PropertyKey::W) {
                 if mv_str.is_empty() || mv_str == "tt" && board_size <= 19 {
-                    let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::White, libgo_gtp::Vertex::Pass));
+                    let _ = self.engine_mgr.send_slot_command(
+                        slot,
+                        GtpCommand::Play(libgo_gtp::Color::White, libgo_gtp::Vertex::Pass),
+                    );
                 } else if let Ok(core_pt) = CorePoint::from_sgf(mv_str) {
                     let widget_pt = core_to_widget(core_pt);
                     if let Some(vertex) = widget_to_gtp(widget_pt, board_size) {
-                        let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::White, vertex));
+                        let _ = self.engine_mgr.send_slot_command(
+                            slot,
+                            GtpCommand::Play(libgo_gtp::Color::White, vertex),
+                        );
                     }
                 }
             }
@@ -1436,32 +1544,52 @@ impl GoGuiApp {
         // Send time settings to engine if time control is active
         match self.game.time_control() {
             libgo_core::TimeControl::SuddenDeath { main_time } => {
-                let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::TimeSettings {
-                    main_time,
-                    byo_yomi_time: 0,
-                    byo_yomi_stones: 0,
-                });
+                let _ = self.engine_mgr.send_slot_command(
+                    slot,
+                    GtpCommand::TimeSettings {
+                        main_time,
+                        byo_yomi_time: 0,
+                        byo_yomi_stones: 0,
+                    },
+                );
             }
             libgo_core::TimeControl::Fischer { main_time, .. } => {
-                let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::TimeSettings {
-                    main_time,
-                    byo_yomi_time: 0,
-                    byo_yomi_stones: 0,
-                });
+                let _ = self.engine_mgr.send_slot_command(
+                    slot,
+                    GtpCommand::TimeSettings {
+                        main_time,
+                        byo_yomi_time: 0,
+                        byo_yomi_stones: 0,
+                    },
+                );
             }
-            libgo_core::TimeControl::Japanese { main_time, period_time, periods } => {
-                let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::TimeSettings {
-                    main_time,
-                    byo_yomi_time: period_time,
-                    byo_yomi_stones: periods,
-                });
+            libgo_core::TimeControl::Japanese {
+                main_time,
+                period_time,
+                periods,
+            } => {
+                let _ = self.engine_mgr.send_slot_command(
+                    slot,
+                    GtpCommand::TimeSettings {
+                        main_time,
+                        byo_yomi_time: period_time,
+                        byo_yomi_stones: periods,
+                    },
+                );
             }
-            libgo_core::TimeControl::Canadian { main_time, stones, period_time } => {
-                let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::TimeSettings {
-                    main_time,
-                    byo_yomi_time: period_time,
-                    byo_yomi_stones: stones,
-                });
+            libgo_core::TimeControl::Canadian {
+                main_time,
+                stones,
+                period_time,
+            } => {
+                let _ = self.engine_mgr.send_slot_command(
+                    slot,
+                    GtpCommand::TimeSettings {
+                        main_time,
+                        byo_yomi_time: period_time,
+                        byo_yomi_stones: stones,
+                    },
+                );
             }
             libgo_core::TimeControl::None => {}
         }
@@ -1472,20 +1600,32 @@ impl GoGuiApp {
         if let Some(node) = self.game.tree().get_node(node_id) {
             if let Some(mv_str) = node.get_property_str(&PropertyKey::B) {
                 if mv_str.is_empty() || (mv_str == "tt" && board_size <= 19) {
-                    let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::Black, libgo_gtp::Vertex::Pass));
+                    let _ = self.engine_mgr.send_slot_command(
+                        slot,
+                        GtpCommand::Play(libgo_gtp::Color::Black, libgo_gtp::Vertex::Pass),
+                    );
                 } else if let Ok(core_pt) = CorePoint::from_sgf(mv_str) {
                     let widget_pt = core_to_widget(core_pt);
                     if let Some(vertex) = widget_to_gtp(widget_pt, board_size) {
-                        let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::Black, vertex));
+                        let _ = self.engine_mgr.send_slot_command(
+                            slot,
+                            GtpCommand::Play(libgo_gtp::Color::Black, vertex),
+                        );
                     }
                 }
             } else if let Some(mv_str) = node.get_property_str(&PropertyKey::W) {
                 if mv_str.is_empty() || (mv_str == "tt" && board_size <= 19) {
-                    let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::White, libgo_gtp::Vertex::Pass));
+                    let _ = self.engine_mgr.send_slot_command(
+                        slot,
+                        GtpCommand::Play(libgo_gtp::Color::White, libgo_gtp::Vertex::Pass),
+                    );
                 } else if let Ok(core_pt) = CorePoint::from_sgf(mv_str) {
                     let widget_pt = core_to_widget(core_pt);
                     if let Some(vertex) = widget_to_gtp(widget_pt, board_size) {
-                        let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(libgo_gtp::Color::White, vertex));
+                        let _ = self.engine_mgr.send_slot_command(
+                            slot,
+                            GtpCommand::Play(libgo_gtp::Color::White, vertex),
+                        );
                     }
                 }
             }
@@ -1493,12 +1633,19 @@ impl GoGuiApp {
     }
 
     /// Forwards a move to all running engine slots except the source engine that generated it.
-    fn forward_move_to_engines(&mut self, source_slot: Option<EngineSlot>, color: StoneColor, vertex: libgo_gtp::Vertex) {
+    fn forward_move_to_engines(
+        &mut self,
+        source_slot: Option<EngineSlot>,
+        color: StoneColor,
+        vertex: libgo_gtp::Vertex,
+    ) {
         let gtp_color = stone_color_to_gtp(color);
         let active_slots = self.engine_mgr.active_slots();
         for slot in active_slots {
             if Some(slot) != source_slot {
-                let _ = self.engine_mgr.send_slot_command(slot, GtpCommand::Play(gtp_color, vertex.clone()));
+                let _ = self
+                    .engine_mgr
+                    .send_slot_command(slot, GtpCommand::Play(gtp_color, vertex.clone()));
             }
         }
     }
@@ -1539,10 +1686,14 @@ impl GoGuiApp {
     }
 
     fn recalculate_score(&mut self) {
-        let engine_active_opt = self.config.active_engine_index.and_then(|idx| self.config.engines.get(idx));
+        let engine_active_opt = self
+            .config
+            .active_engine_index
+            .and_then(|idx| self.config.engines.get(idx));
         if self.engine_mgr.is_any_running() {
             if let Some(profile) = engine_active_opt {
-                self.play_state.scoring_source = crate::views::play::ScoringSource::AiEngine(profile.name.clone());
+                self.play_state.scoring_source =
+                    crate::views::play::ScoringSource::AiEngine(profile.name.clone());
             } else {
                 self.play_state.scoring_source = crate::views::play::ScoringSource::InternalEngine;
             }
@@ -1597,17 +1748,25 @@ impl GoGuiApp {
                     if self.play_state.show_territory {
                         if let Some(ref score) = self.play_state.score_result {
                             for pt in &score.black_territory_points {
-                                new_data.markers.push((*pt, Marker::Territory(StoneColor::Black)));
+                                new_data
+                                    .markers
+                                    .push((*pt, Marker::Territory(StoneColor::Black)));
                             }
                             for pt in &score.white_territory_points {
-                                new_data.markers.push((*pt, Marker::Territory(StoneColor::White)));
+                                new_data
+                                    .markers
+                                    .push((*pt, Marker::Territory(StoneColor::White)));
                             }
                         }
                     }
                 } else {
                     // Hide scoring territory markers during active gameplay unless ownership heatmap is on
-                    new_data.markers.retain(|(_, m)| !matches!(m, Marker::Territory(_)));
-                    if self.play_state.show_ownership_heatmap && self.engine_mgr.is_continuous_analyzing() {
+                    new_data
+                        .markers
+                        .retain(|(_, m)| !matches!(m, Marker::Territory(_)));
+                    if self.play_state.show_ownership_heatmap
+                        && self.engine_mgr.is_continuous_analyzing()
+                    {
                         if let Some(analysis) = self.analysis_tracker.latest_analysis() {
                             let territory_markers = AnalysisTracker::extract_ownership_markers(
                                 analysis,
@@ -1623,15 +1782,23 @@ impl GoGuiApp {
                 if self.edit_state.show_territory {
                     if let Some(ref score) = self.edit_state.score_estimation {
                         for pt in &score.black_territory_points {
-                            new_data.markers.push((*pt, Marker::Territory(StoneColor::Black)));
+                            new_data
+                                .markers
+                                .push((*pt, Marker::Territory(StoneColor::Black)));
                         }
                         for pt in &score.white_territory_points {
-                            new_data.markers.push((*pt, Marker::Territory(StoneColor::White)));
+                            new_data
+                                .markers
+                                .push((*pt, Marker::Territory(StoneColor::White)));
                         }
                     }
                 } else {
-                    new_data.markers.retain(|(_, m)| !matches!(m, Marker::Territory(_)));
-                    if self.edit_state.show_ownership_heatmap && self.engine_mgr.is_continuous_analyzing() {
+                    new_data
+                        .markers
+                        .retain(|(_, m)| !matches!(m, Marker::Territory(_)));
+                    if self.edit_state.show_ownership_heatmap
+                        && self.engine_mgr.is_continuous_analyzing()
+                    {
                         if let Some(analysis) = self.analysis_tracker.latest_analysis() {
                             let territory_markers = AnalysisTracker::extract_ownership_markers(
                                 analysis,
@@ -1679,9 +1846,18 @@ impl GoGuiApp {
             let est_winrate = (1.0 / (1.0 + (-0.15 * net_lead).exp()) * 100.0).clamp(1.0, 99.0);
 
             let cur_node_mut = self.game.tree_mut().current_mut();
-            cur_node_mut.set_property(PropertyKey::Winrate, PropertyValue::Single(format!("{est_winrate:.1}")));
-            cur_node_mut.set_property(PropertyKey::ScoreLead, PropertyValue::Single(format!("{net_lead:+.1}")));
-            cur_node_mut.set_property(PropertyKey::Custom("AI_ENGINE".to_string()), PropertyValue::Single("Internal Engine".to_string()));
+            cur_node_mut.set_property(
+                PropertyKey::Winrate,
+                PropertyValue::Single(format!("{est_winrate:.1}")),
+            );
+            cur_node_mut.set_property(
+                PropertyKey::ScoreLead,
+                PropertyValue::Single(format!("{net_lead:+.1}")),
+            );
+            cur_node_mut.set_property(
+                PropertyKey::Custom("AI_ENGINE".to_string()),
+                PropertyValue::Single("Internal Engine".to_string()),
+            );
             self.edit_state.chart_cache.clear();
         }
     }
@@ -1708,7 +1884,8 @@ impl GoGuiApp {
                 self.play_state.live_raw_diff = lead + komi;
             } else {
                 let score = self.game.score_position(&[]);
-                self.play_state.live_raw_diff = (score.black_territory + score.black_prisoners) as f32
+                self.play_state.live_raw_diff = (score.black_territory + score.black_prisoners)
+                    as f32
                     - (score.white_territory + score.white_prisoners) as f32;
                 self.play_state.live_net_lead = self.play_state.live_raw_diff - komi;
             }
@@ -1717,7 +1894,8 @@ impl GoGuiApp {
                 .get_property_str(&PropertyKey::Custom("AI_ENGINE".to_string()))
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| {
-                    self.engine_mgr.active_profile_name()
+                    self.engine_mgr
+                        .active_profile_name()
                         .or_else(|| {
                             self.config
                                 .active_engine_index
@@ -1729,10 +1907,12 @@ impl GoGuiApp {
 
             if engine_name == "Internal Engine" {
                 self.play_state.is_winrate_estimated = true;
-                self.play_state.live_score_source = crate::views::play::ScoringSource::InternalEngine;
+                self.play_state.live_score_source =
+                    crate::views::play::ScoringSource::InternalEngine;
             } else {
                 self.play_state.is_winrate_estimated = false;
-                self.play_state.live_score_source = crate::views::play::ScoringSource::AiEngine(engine_name);
+                self.play_state.live_score_source =
+                    crate::views::play::ScoringSource::AiEngine(engine_name);
             }
         } else {
             // 2. Fallback to live board position estimation
@@ -1749,7 +1929,9 @@ impl GoGuiApp {
             self.play_state.is_winrate_estimated = true;
 
             if self.engine_mgr.is_continuous_analyzing() {
-                let engine_name = self.engine_mgr.active_profile_name()
+                let engine_name = self
+                    .engine_mgr
+                    .active_profile_name()
                     .or_else(|| {
                         self.config
                             .active_engine_index
@@ -1757,9 +1939,11 @@ impl GoGuiApp {
                             .map(|p| p.name.clone())
                     })
                     .unwrap_or_else(|| "KataGo (Default)".to_string());
-                self.play_state.live_score_source = crate::views::play::ScoringSource::AiEngine(engine_name);
+                self.play_state.live_score_source =
+                    crate::views::play::ScoringSource::AiEngine(engine_name);
             } else {
-                self.play_state.live_score_source = crate::views::play::ScoringSource::InternalEngine;
+                self.play_state.live_score_source =
+                    crate::views::play::ScoringSource::InternalEngine;
             }
         }
     }
@@ -1772,7 +1956,9 @@ impl GoGuiApp {
         };
 
         // Reset temporary PV markers from previous hover
-        self.board_data.markers.retain(|(_, m)| !matches!(m, Marker::Text(_) | Marker::CustomDot { .. }));
+        self.board_data
+            .markers
+            .retain(|(_, m)| !matches!(m, Marker::Text(_) | Marker::CustomDot { .. }));
 
         if let Some(point) = self.hover_point {
             // Check if hovered point is a candidate move with PV sequence
@@ -1785,7 +1971,9 @@ impl GoGuiApp {
                             for (step_idx, pv_vertex) in m.pv.iter().skip(1).take(8).enumerate() {
                                 if let Some(pv_pt) = gtp_to_widget(pv_vertex, board_size) {
                                     let step_num = (step_idx + 2).to_string();
-                                    self.board_data.markers.push((pv_pt, Marker::Text(step_num)));
+                                    self.board_data
+                                        .markers
+                                        .push((pv_pt, Marker::Text(step_num)));
                                 }
                             }
                             return;
@@ -1833,9 +2021,13 @@ impl GoGuiApp {
         if self.engine_mgr.is_continuous_analyzing() {
             let slot = if self.engine_mgr.is_slot_running(EngineSlot::General) {
                 Some(EngineSlot::General)
-            } else if self.engine_mgr.is_slot_running(EngineSlot::White) && self.game.current_turn() == StoneColor::Black {
+            } else if self.engine_mgr.is_slot_running(EngineSlot::White)
+                && self.game.current_turn() == StoneColor::Black
+            {
                 Some(EngineSlot::White)
-            } else if self.engine_mgr.is_slot_running(EngineSlot::Black) && self.game.current_turn() == StoneColor::White {
+            } else if self.engine_mgr.is_slot_running(EngineSlot::Black)
+                && self.game.current_turn() == StoneColor::White
+            {
                 Some(EngineSlot::Black)
             } else {
                 None
@@ -1845,13 +2037,12 @@ impl GoGuiApp {
                 let color = self.game.current_turn();
                 let color_str = if color == StoneColor::Black { "B" } else { "W" };
                 let current_node = self.game.tree().current;
-                
+
                 self.analysis_tracker.register_request(current_node, color);
 
-                let _ = self.engine_mgr.send_slot_raw(
-                    slot,
-                    &format!("kata-analyze {color_str} 20 ownership true"),
-                );
+                let _ = self
+                    .engine_mgr
+                    .send_slot_raw(slot, &format!("kata-analyze {color_str} 20 ownership true"));
             }
         }
     }
@@ -1890,16 +2081,19 @@ impl GoGuiApp {
         };
 
         if show_ownership {
-            self.board_data.markers.retain(|(_, m)| !matches!(m, Marker::Territory(_)));
-            let territory_markers = AnalysisTracker::extract_ownership_markers(
-                &info,
-                board_size,
-                |pt| self.board_data.stone_at(pt).is_some(),
-            );
+            self.board_data
+                .markers
+                .retain(|(_, m)| !matches!(m, Marker::Territory(_)));
+            let territory_markers =
+                AnalysisTracker::extract_ownership_markers(&info, board_size, |pt| {
+                    self.board_data.stone_at(pt).is_some()
+                });
             self.board_data.markers.extend(territory_markers);
         }
 
-        let engine_name = self.engine_mgr.active_profile_name()
+        let engine_name = self
+            .engine_mgr
+            .active_profile_name()
             .or_else(|| {
                 self.config
                     .active_engine_index
@@ -1909,20 +2103,28 @@ impl GoGuiApp {
             .unwrap_or_else(|| "KataGo (Default)".to_string());
 
         if self.analysis_tracker.is_batch_active() {
-            let prev_node_id = self.analysis_tracker.current_batch_task().map(|t| t.node_id);
+            let prev_node_id = self
+                .analysis_tracker
+                .current_batch_task()
+                .map(|t| t.node_id);
             let (is_finished, progress) = self.analysis_tracker.process_batch_response(
                 self.game.tree_mut(),
                 &info,
                 &engine_name,
             );
-            self.edit_state.chart_data = go_chart_widget::ChartData::from_active_branch(self.game.tree());
+            self.edit_state.chart_data =
+                go_chart_widget::ChartData::from_active_branch(self.game.tree());
             self.edit_state.chart_cache.clear();
             self.update_live_evaluation();
 
             if is_finished {
                 if let Some(next_task) = self.analysis_tracker.next_batch_task() {
                     let is_direct_child = prev_node_id.is_some_and(|prev_id| {
-                        self.game.tree().get_node(next_task.node_id).and_then(|n| n.parent) == Some(prev_id)
+                        self.game
+                            .tree()
+                            .get_node(next_task.node_id)
+                            .and_then(|n| n.parent)
+                            == Some(prev_id)
                     });
 
                     if is_direct_child {
@@ -1931,7 +2133,11 @@ impl GoGuiApp {
                         self.sync_engine_slot_to_node(EngineSlot::General, next_task.node_id);
                     }
 
-                    let color_str = if next_task.color_to_analyze == StoneColor::Black { "B" } else { "W" };
+                    let color_str = if next_task.color_to_analyze == StoneColor::Black {
+                        "B"
+                    } else {
+                        "W"
+                    };
                     let _ = self.engine_mgr.send_slot_raw(
                         EngineSlot::General,
                         &format!("kata-analyze {color_str} 20 ownership true"),
@@ -1953,7 +2159,8 @@ impl GoGuiApp {
             context.analyzed_color,
             &engine_name,
         ) {
-            self.edit_state.chart_data = go_chart_widget::ChartData::from_active_branch(self.game.tree());
+            self.edit_state.chart_data =
+                go_chart_widget::ChartData::from_active_branch(self.game.tree());
             self.edit_state.chart_cache.clear();
             self.update_live_evaluation();
         }

@@ -5,9 +5,9 @@ use go_board_widget::{
 use libgo_core::board::IllegalMoveError;
 use libgo_core::color::{Color as CoreColor, Move as CoreMove};
 use libgo_core::coord::Point as CorePoint;
-use libgo_core::game::{ClockEvent, Game, Game13, Game19, Game9, PlayerClock, TimeControl};
+use libgo_core::game::{ClockEvent, Game, Game9, Game13, Game19, PlayerClock, TimeControl};
 use libgo_core::rules::RuleSet;
-use libgo_core::sgf::{parse_sgf, serialize_sgf, SgfParseError};
+use libgo_core::sgf::{SgfParseError, parse_sgf, serialize_sgf};
 use libgo_core::tree::{GameTree, NodeId, PropertyKey, PropertyValue};
 
 use crate::util::coord::{core_to_widget, widget_to_core};
@@ -28,7 +28,11 @@ pub struct PlayerInfo {
 }
 
 impl PlayerInfo {
-    pub fn new(name: impl Into<String>, rank: impl Into<String>, controller: PlayerController) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        rank: impl Into<String>,
+        controller: PlayerController,
+    ) -> Self {
         Self {
             name: name.into(),
             rank: rank.into(),
@@ -67,11 +71,22 @@ impl ActiveGame {
     }
 
     /// Creates a new game with the given board size, ruleset, komi, and time control.
-    pub fn with_time_control(size: u8, ruleset: RuleSet, komi: f32, time_control: TimeControl) -> Self {
+    pub fn with_time_control(
+        size: u8,
+        ruleset: RuleSet,
+        komi: f32,
+        time_control: TimeControl,
+    ) -> Self {
         let inner = match size {
-            9 => ActiveGameInner::Size9(Game::with_rules(ruleset, komi).with_time_control(time_control)),
-            13 => ActiveGameInner::Size13(Game::with_rules(ruleset, komi).with_time_control(time_control)),
-            _ => ActiveGameInner::Size19(Game::with_rules(ruleset, komi).with_time_control(time_control)),
+            9 => ActiveGameInner::Size9(
+                Game::with_rules(ruleset, komi).with_time_control(time_control),
+            ),
+            13 => ActiveGameInner::Size13(
+                Game::with_rules(ruleset, komi).with_time_control(time_control),
+            ),
+            _ => ActiveGameInner::Size19(
+                Game::with_rules(ruleset, komi).with_time_control(time_control),
+            ),
         };
 
         let mut game = Self {
@@ -91,10 +106,26 @@ impl ActiveGame {
             .and_then(|s| s.parse::<usize>().ok())
             .unwrap_or(19);
 
-        let pb = tree.root().get_property_str(&PropertyKey::PB).unwrap_or("Black").to_string();
-        let br = tree.root().get_property_str(&PropertyKey::BR).unwrap_or("").to_string();
-        let pw = tree.root().get_property_str(&PropertyKey::PW).unwrap_or("White").to_string();
-        let wr = tree.root().get_property_str(&PropertyKey::WR).unwrap_or("").to_string();
+        let pb = tree
+            .root()
+            .get_property_str(&PropertyKey::PB)
+            .unwrap_or("Black")
+            .to_string();
+        let br = tree
+            .root()
+            .get_property_str(&PropertyKey::BR)
+            .unwrap_or("")
+            .to_string();
+        let pw = tree
+            .root()
+            .get_property_str(&PropertyKey::PW)
+            .unwrap_or("White")
+            .to_string();
+        let wr = tree
+            .root()
+            .get_property_str(&PropertyKey::WR)
+            .unwrap_or("")
+            .to_string();
 
         let komi = tree
             .root()
@@ -227,7 +258,10 @@ impl ActiveGame {
         }
         let root_id = self.tree().root;
         let root_node = &mut self.tree_mut().nodes[root_id.0];
-        root_node.set_property(PropertyKey::RU, PropertyValue::Single(rule_enum.to_string()));
+        root_node.set_property(
+            PropertyKey::RU,
+            PropertyValue::Single(rule_enum.to_string()),
+        );
     }
 
     /// Sets the komi points and updates SGF root properties.
@@ -551,7 +585,11 @@ impl ActiveGame {
         let current_node = self.tree_mut().current_mut();
 
         // 1. Remove from opposite setup list if present
-        if let Some((_, prop)) = current_node.properties.iter_mut().find(|(k, _)| *k == opp_key) {
+        if let Some((_, prop)) = current_node
+            .properties
+            .iter_mut()
+            .find(|(k, _)| *k == opp_key)
+        {
             if let PropertyValue::List(list) = prop {
                 list.retain(|p| p != &sgf_pt);
             }
@@ -571,9 +609,15 @@ impl ActiveGame {
 
         // 3. Update the physical board
         match &mut self.inner {
-            ActiveGameInner::Size9(g) => { let _ = g.board.add_stone(core_pt, core_color); }
-            ActiveGameInner::Size13(g) => { let _ = g.board.add_stone(core_pt, core_color); }
-            ActiveGameInner::Size19(g) => { let _ = g.board.add_stone(core_pt, core_color); }
+            ActiveGameInner::Size9(g) => {
+                let _ = g.board.add_stone(core_pt, core_color);
+            }
+            ActiveGameInner::Size13(g) => {
+                let _ = g.board.add_stone(core_pt, core_color);
+            }
+            ActiveGameInner::Size19(g) => {
+                let _ = g.board.add_stone(core_pt, core_color);
+            }
         }
     }
 
@@ -603,11 +647,7 @@ impl ActiveGame {
         }
     }
 
-    fn add_marker_prop(
-        node: &mut libgo_core::tree::Node,
-        key: PropertyKey,
-        value_str: String,
-    ) {
+    fn add_marker_prop(node: &mut libgo_core::tree::Node, key: PropertyKey, value_str: String) {
         let mut list = match node.get_property(&key) {
             Some(PropertyValue::List(l)) => l.clone(),
             Some(PropertyValue::Single(s)) => vec![s.clone()],
@@ -647,7 +687,11 @@ impl ActiveGame {
             }
         }
 
-        if let Some((_, prop)) = cur_node.properties.iter_mut().find(|(k, _)| *k == PropertyKey::LB) {
+        if let Some((_, prop)) = cur_node
+            .properties
+            .iter_mut()
+            .find(|(k, _)| *k == PropertyKey::LB)
+        {
             if let PropertyValue::List(list) = prop {
                 list.retain(|entry| !entry.starts_with(&format!("{sgf_pt}:")));
             }
@@ -655,9 +699,15 @@ impl ActiveGame {
 
         let core_pt = widget_to_core(point);
         match &mut self.inner {
-            ActiveGameInner::Size9(g) => { let _ = g.board.remove_stone(core_pt); }
-            ActiveGameInner::Size13(g) => { let _ = g.board.remove_stone(core_pt); }
-            ActiveGameInner::Size19(g) => { let _ = g.board.remove_stone(core_pt); }
+            ActiveGameInner::Size9(g) => {
+                let _ = g.board.remove_stone(core_pt);
+            }
+            ActiveGameInner::Size13(g) => {
+                let _ = g.board.remove_stone(core_pt);
+            }
+            ActiveGameInner::Size19(g) => {
+                let _ = g.board.remove_stone(core_pt);
+            }
         }
     }
 
@@ -749,7 +799,8 @@ impl ActiveGame {
                 let parts: Vec<&str> = s.splitn(2, ':').collect();
                 if parts.len() == 2 {
                     if let Ok(pt) = CorePoint::from_sgf(parts[0]) {
-                        markers.push((core_to_widget(pt), WidgetMarker::Text(parts[1].to_string())));
+                        markers
+                            .push((core_to_widget(pt), WidgetMarker::Text(parts[1].to_string())));
                     }
                 }
             }
@@ -757,14 +808,20 @@ impl ActiveGame {
         if let Some(prop) = cur_node.get_property(&PropertyKey::TB) {
             for s in prop.as_list() {
                 if let Ok(pt) = CorePoint::from_sgf(s) {
-                    markers.push((core_to_widget(pt), WidgetMarker::Territory(WidgetStoneColor::Black)));
+                    markers.push((
+                        core_to_widget(pt),
+                        WidgetMarker::Territory(WidgetStoneColor::Black),
+                    ));
                 }
             }
         }
         if let Some(prop) = cur_node.get_property(&PropertyKey::TW) {
             for s in prop.as_list() {
                 if let Ok(pt) = CorePoint::from_sgf(s) {
-                    markers.push((core_to_widget(pt), WidgetMarker::Territory(WidgetStoneColor::White)));
+                    markers.push((
+                        core_to_widget(pt),
+                        WidgetMarker::Territory(WidgetStoneColor::White),
+                    ));
                 }
             }
         }
@@ -818,7 +875,12 @@ impl ActiveGame {
                         dead_bb.set_bit(cp.to_index(9));
                     }
                 }
-                let res = libgo_core::rules::scoring::score_board(&g.board, rule_enum, komi, Some(dead_bb));
+                let res = libgo_core::rules::scoring::score_board(
+                    &g.board,
+                    rule_enum,
+                    komi,
+                    Some(dead_bb),
+                );
                 Self::build_score_summary(res, size, komi)
             }
             ActiveGameInner::Size13(g) => {
@@ -829,7 +891,12 @@ impl ActiveGame {
                         dead_bb.set_bit(cp.to_index(13));
                     }
                 }
-                let res = libgo_core::rules::scoring::score_board(&g.board, rule_enum, komi, Some(dead_bb));
+                let res = libgo_core::rules::scoring::score_board(
+                    &g.board,
+                    rule_enum,
+                    komi,
+                    Some(dead_bb),
+                );
                 Self::build_score_summary(res, size, komi)
             }
             ActiveGameInner::Size19(g) => {
@@ -840,7 +907,12 @@ impl ActiveGame {
                         dead_bb.set_bit(cp.to_index(19));
                     }
                 }
-                let res = libgo_core::rules::scoring::score_board(&g.board, rule_enum, komi, Some(dead_bb));
+                let res = libgo_core::rules::scoring::score_board(
+                    &g.board,
+                    rule_enum,
+                    komi,
+                    Some(dead_bb),
+                );
                 Self::build_score_summary(res, size, komi)
             }
         }
@@ -888,7 +960,10 @@ impl ActiveGame {
     pub fn apply_score_to_sgf(&mut self, score: &ScoreSummary) {
         let root_id = self.tree().root;
         let root_node = &mut self.tree_mut().nodes[root_id.0];
-        root_node.set_property(PropertyKey::RE, PropertyValue::Single(score.result_str.clone()));
+        root_node.set_property(
+            PropertyKey::RE,
+            PropertyValue::Single(score.result_str.clone()),
+        );
 
         let cur_id = self.tree().current;
         let cur_node = &mut self.tree_mut().nodes[cur_id.0];
@@ -942,9 +1017,23 @@ impl ActiveGame {
             group.push(curr);
             let neighbors = [
                 (curr.x.checked_sub(1), Some(curr.y)),
-                (if (curr.x as usize) + 1 < size { Some(curr.x + 1) } else { None }, Some(curr.y)),
+                (
+                    if (curr.x as usize) + 1 < size {
+                        Some(curr.x + 1)
+                    } else {
+                        None
+                    },
+                    Some(curr.y),
+                ),
                 (Some(curr.x), curr.y.checked_sub(1)),
-                (Some(curr.x), if (curr.y as usize) + 1 < size { Some(curr.y + 1) } else { None }),
+                (
+                    Some(curr.x),
+                    if (curr.y as usize) + 1 < size {
+                        Some(curr.y + 1)
+                    } else {
+                        None
+                    },
+                ),
             ];
 
             for (nx, ny) in neighbors {
@@ -1029,8 +1118,16 @@ mod tests {
     #[test]
     fn test_player_metadata_and_sgf() {
         let mut game = ActiveGame::new(19, RuleSet::default(), 6.5);
-        game.set_player_black(PlayerInfo::new("Honinbo Shusaku", "7d", PlayerController::Human));
-        game.set_player_white(PlayerInfo::new("KataGo Master", "9d", PlayerController::Engine(0)));
+        game.set_player_black(PlayerInfo::new(
+            "Honinbo Shusaku",
+            "7d",
+            PlayerController::Human,
+        ));
+        game.set_player_white(PlayerInfo::new(
+            "KataGo Master",
+            "9d",
+            PlayerController::Engine(0),
+        ));
         game.set_handicap(2);
         game.set_ruleset("Chinese");
         game.set_komi(7.5);
@@ -1124,7 +1221,10 @@ mod tests {
 
         let loaded = ActiveGame::from_sgf(&sgf).expect("Valid SGF with score");
         let board_data = loaded.to_board_data();
-        let has_territory = board_data.markers.iter().any(|(_, m)| matches!(m, WidgetMarker::Territory(_)));
+        let has_territory = board_data
+            .markers
+            .iter()
+            .any(|(_, m)| matches!(m, WidgetMarker::Territory(_)));
         assert!(has_territory || score.black_territory_points.is_empty());
     }
 
@@ -1154,18 +1254,36 @@ mod tests {
         game.play_at(WidgetPoint::new(2, 2)).unwrap();
         {
             let node = game.tree_mut().current_mut();
-            node.set_property(PropertyKey::Winrate, PropertyValue::Single("55.4".to_string()));
-            node.set_property(PropertyKey::ScoreLead, PropertyValue::Single("+1.5".to_string()));
-            node.set_property(PropertyKey::Custom("AI_ENGINE".to_string()), PropertyValue::Single("KataGo".to_string()));
+            node.set_property(
+                PropertyKey::Winrate,
+                PropertyValue::Single("55.4".to_string()),
+            );
+            node.set_property(
+                PropertyKey::ScoreLead,
+                PropertyValue::Single("+1.5".to_string()),
+            );
+            node.set_property(
+                PropertyKey::Custom("AI_ENGINE".to_string()),
+                PropertyValue::Single("KataGo".to_string()),
+            );
         }
 
         // Play move 2: White
         game.play_at(WidgetPoint::new(6, 6)).unwrap();
         {
             let node = game.tree_mut().current_mut();
-            node.set_property(PropertyKey::Winrate, PropertyValue::Single("52.0".to_string()));
-            node.set_property(PropertyKey::ScoreLead, PropertyValue::Single("+0.8".to_string()));
-            node.set_property(PropertyKey::Custom("AI_ENGINE".to_string()), PropertyValue::Single("KataGo".to_string()));
+            node.set_property(
+                PropertyKey::Winrate,
+                PropertyValue::Single("52.0".to_string()),
+            );
+            node.set_property(
+                PropertyKey::ScoreLead,
+                PropertyValue::Single("+0.8".to_string()),
+            );
+            node.set_property(
+                PropertyKey::Custom("AI_ENGINE".to_string()),
+                PropertyValue::Single("KataGo".to_string()),
+            );
         }
 
         // Check SGF roundtrip
@@ -1221,10 +1339,7 @@ mod tests {
         game.start_clock();
 
         let event = game.tick_clock(12.0);
-        assert_eq!(
-            event,
-            Some((WidgetStoneColor::Black, ClockEvent::Timeout))
-        );
+        assert_eq!(event, Some((WidgetStoneColor::Black, ClockEvent::Timeout)));
         assert!(game.is_game_over());
         assert_eq!(
             game.tree().root().get_property_str(&PropertyKey::RE),
@@ -1288,4 +1403,3 @@ mod tests {
         assert_eq!(loaded_edit_state.byoyomi_period_seconds, 30);
     }
 }
-
