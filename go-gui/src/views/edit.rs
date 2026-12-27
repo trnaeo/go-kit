@@ -14,7 +14,7 @@ use crate::styles::{
     ACCENT_BLUE, ACCENT_GOLD, ACCENT_GREEN, TEXT_MUTED, TEXT_PRIMARY, card_container,
     primary_button, secondary_button, surface_container, tool_button,
 };
-use crate::views::play::ScoringSource;
+use crate::views::play::{ScoringSource, format_black_lead};
 use crate::views::tree_widget::{TreeWidgetState, view_tree_widget};
 
 /// State specific to the Edit mode view.
@@ -360,7 +360,9 @@ fn view_left_toolbar<'a>(game: &'a ActiveGame, state: &'a EditState) -> Element<
         .unwrap_or_else(|| "--%".to_string());
     let score_str = cur_node
         .get_property_str(&PropertyKey::ScoreLead)
-        .unwrap_or("--");
+        .and_then(|s| s.parse::<f32>().ok())
+        .map(format_black_lead)
+        .unwrap_or_else(|| "--".to_string());
 
     let engine_source = cur_node
         .get_property_str(&PropertyKey::Custom("AI_ENGINE".to_string()))
@@ -368,7 +370,7 @@ fn view_left_toolbar<'a>(game: &'a ActiveGame, state: &'a EditState) -> Element<
 
     let ai_gauge = container(
         column![
-            text("AI Winrate").size(10).style(|_| text::Style {
+            text("● Black wins").size(10).style(|_| text::Style {
                 color: Some(TEXT_MUTED)
             }),
             text(winrate_str).size(13).style(|_| text::Style {
@@ -526,7 +528,7 @@ fn view_game_info_tab<'a>(
             None => "Draw / Jigo".to_string(),
         };
 
-        let save_score_btn = button(text("✓ Save Score to SGF").size(11))
+        let save_score_btn = button(text("✓ Record Score in Game").size(11))
             .padding([4, 8])
             .width(Length::Fill)
             .style(primary_button)
@@ -1003,10 +1005,10 @@ fn view_evaluation_chart<'a>(
     let hover_text = if let Some(m_num) = state.chart_hovered_move {
         if let Some(pt) = state.chart_data.find_by_move(m_num) {
             format!(
-                "Move {}: {:.1}% Winrate (Lead: {:+.1})",
+                "Move {}: Black wins {:.1}% · Lead {}",
                 m_num,
                 pt.winrate_percentage(),
-                pt.score_lead
+                format_black_lead(pt.score_lead)
             )
         } else {
             format!("Move {m_num}")

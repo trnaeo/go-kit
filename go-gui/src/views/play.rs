@@ -21,6 +21,18 @@ pub enum ScoringSource {
     AiEngine(String),
 }
 
+/// Formats a score difference given from Black's point of view, naming the leader:
+/// `B+0.4`, `W+9.5` or `0.0`.
+pub fn format_black_lead(lead: f32) -> String {
+    if lead > 0.01 {
+        format!("B+{lead:.1}")
+    } else if lead < -0.01 {
+        format!("W+{:.1}", lead.abs())
+    } else {
+        "0.0".to_string()
+    }
+}
+
 impl ScoringSource {
     pub fn label(&self) -> String {
         match self {
@@ -205,21 +217,8 @@ fn view_play_left_panel<'a>(
 
     // 1. Live Score Estimation Card (Felső rész)
     if appearance.show_score_estimation {
-        let raw_diff_str = if state.live_raw_diff > 0.01 {
-            format!("B+{:.1}", state.live_raw_diff)
-        } else if state.live_raw_diff < -0.01 {
-            format!("W+{:.1}", state.live_raw_diff.abs())
-        } else {
-            "0.0".to_string()
-        };
-
-        let net_lead_str = if state.live_net_lead > 0.01 {
-            format!("B+{:.1}", state.live_net_lead)
-        } else if state.live_net_lead < -0.01 {
-            format!("W+{:.1}", state.live_net_lead.abs())
-        } else {
-            "0.0".to_string()
-        };
+        let raw_diff_str = format_black_lead(state.live_raw_diff);
+        let net_lead_str = format_black_lead(state.live_net_lead);
 
         let source_tag = match &state.live_score_source {
             ScoringSource::AiEngine(name) => format!("⚡ {name}"),
@@ -501,7 +500,7 @@ fn view_scoring_panel<'a>(state: &'a PlayState) -> Element<'a, Message> {
         ]
     };
 
-    let accept_btn = button(text("✓ Accept Score & Save SGF").size(13))
+    let accept_btn = button(text("✓ Accept Score").size(13))
         .padding([8, 14])
         .width(Length::Fill)
         .style(primary_button)

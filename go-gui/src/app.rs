@@ -1210,7 +1210,7 @@ impl GoGuiApp {
                         if let Some(ref score) = self.play_state.score_result.clone() {
                             self.game.apply_score_to_sgf(score);
                             self.set_toast(format!(
-                                "Score accepted & saved to SGF: {}",
+                                "Score accepted: {}. Use \"Save\" to write the SGF file.",
                                 score.result_str
                             ));
                         }
@@ -1219,7 +1219,7 @@ impl GoGuiApp {
                         if let Some(ref score) = self.edit_state.score_estimation.clone() {
                             self.game.apply_score_to_sgf(score);
                             self.set_toast(format!(
-                                "Estimated score saved to SGF: {}",
+                                "Estimated score recorded: {}. Use \"Save\" to write the SGF file.",
                                 score.result_str
                             ));
                         }
