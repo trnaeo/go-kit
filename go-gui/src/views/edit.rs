@@ -2,9 +2,7 @@ use go_board_widget::{
     BoardCache, BoardData, BoardTheme, BoardWidget, StoneColor, StoneRenderStyle,
 };
 use go_chart_widget::{ChartCache, ChartData, ChartMode, ChartTheme, ChartWidget};
-use iced::widget::{
-    button, column, container, row, scrollable, space, text, text_input,
-};
+use iced::widget::{button, column, container, row, scrollable, space, text, text_input};
 use iced::{Alignment, Element, Length};
 use libgo_core::tree::{GameTree, PropertyKey};
 
@@ -13,11 +11,11 @@ use crate::engine::{EngineManager, EngineSlot};
 use crate::game::{ActiveGame, PlayerController, ScoreSummary};
 use crate::messages::{EditRightTab, EditTool, Message};
 use crate::styles::{
-    card_container, primary_button, secondary_button, surface_container, tool_button,
-    ACCENT_BLUE, ACCENT_GOLD, ACCENT_GREEN, TEXT_MUTED, TEXT_PRIMARY,
+    ACCENT_BLUE, ACCENT_GOLD, ACCENT_GREEN, TEXT_MUTED, TEXT_PRIMARY, card_container,
+    primary_button, secondary_button, surface_container, tool_button,
 };
 use crate::views::play::ScoringSource;
-use crate::views::tree_widget::{view_tree_widget, TreeWidgetState};
+use crate::views::tree_widget::{TreeWidgetState, view_tree_widget};
 
 /// State specific to the Edit mode view.
 #[derive(Debug)]
@@ -131,18 +129,29 @@ impl EditState {
                 self.time_control_mode = "sudden_death".to_string();
                 self.main_time_minutes = (main_time / 60).max(1);
             }
-            libgo_core::TimeControl::Fischer { main_time, increment } => {
+            libgo_core::TimeControl::Fischer {
+                main_time,
+                increment,
+            } => {
                 self.time_control_mode = "fischer".to_string();
                 self.main_time_minutes = (main_time / 60).max(1);
                 self.fischer_increment_seconds = increment;
             }
-            libgo_core::TimeControl::Japanese { main_time, periods, period_time } => {
+            libgo_core::TimeControl::Japanese {
+                main_time,
+                periods,
+                period_time,
+            } => {
                 self.time_control_mode = "japanese".to_string();
                 self.main_time_minutes = (main_time / 60).max(1);
                 self.byoyomi_periods = periods;
                 self.byoyomi_period_seconds = period_time;
             }
-            libgo_core::TimeControl::Canadian { main_time, stones, period_time } => {
+            libgo_core::TimeControl::Canadian {
+                main_time,
+                stones,
+                period_time,
+            } => {
                 self.time_control_mode = "canadian".to_string();
                 self.main_time_minutes = (main_time / 60).max(1);
                 self.canadian_stones = stones;
@@ -158,7 +167,9 @@ impl EditState {
     pub fn to_time_control(&self) -> libgo_core::TimeControl {
         let main_secs = self.main_time_minutes.max(1) * 60;
         match self.time_control_mode.as_str() {
-            "sudden_death" => libgo_core::TimeControl::SuddenDeath { main_time: main_secs },
+            "sudden_death" => libgo_core::TimeControl::SuddenDeath {
+                main_time: main_secs,
+            },
             "fischer" => libgo_core::TimeControl::Fischer {
                 main_time: main_secs,
                 increment: self.fischer_increment_seconds.max(1),
@@ -216,14 +227,10 @@ pub fn view_edit<'a>(
     // 3. Bottom Panel (Evaluation Chart + Node Info / SGF Comment editor)
     let bottom_bar = view_bottom_panel(game, state, _engine_mgr);
 
-    let board_and_bottom = column![
-        board_container,
-        space().height(4.0),
-        bottom_bar,
-    ]
-    .spacing(4)
-    .width(Length::Fill)
-    .height(Length::Fill);
+    let board_and_bottom = column![board_container, space().height(4.0), bottom_bar,]
+        .spacing(4)
+        .width(Length::Fill)
+        .height(Length::Fill);
 
     // 4. Right Sidebar: Tabs for [Game Tree], [Game Info & Rules], and [Engine Console]
     let tree_tab_btn = button(text("Game Tree").size(12))
@@ -238,15 +245,15 @@ pub fn view_edit<'a>(
 
     let console_tab_btn = button(text("Engine Console").size(12))
         .padding([5, 6])
-        .style(secondary_button(state.active_tab == EditRightTab::EngineConsole))
+        .style(secondary_button(
+            state.active_tab == EditRightTab::EngineConsole,
+        ))
         .on_press(Message::SetEditRightTab(EditRightTab::EngineConsole));
 
     let tab_header = row![tree_tab_btn, info_tab_btn, console_tab_btn].spacing(4);
 
     let tab_content: Element<'a, Message> = match state.active_tab {
-        EditRightTab::GameTree => {
-            view_tree_widget(game.tree(), &state.tree_state)
-        }
+        EditRightTab::GameTree => view_tree_widget(game.tree(), &state.tree_state),
         EditRightTab::GameInfo => view_game_info_tab(config, state, _engine_mgr),
         EditRightTab::EngineConsole => crate::views::console::view_engine_console(
             _engine_mgr,
@@ -258,14 +265,10 @@ pub fn view_edit<'a>(
     };
 
     let right_panel = container(
-        column![
-            tab_header,
-            space().height(6.0),
-            tab_content,
-        ]
-        .spacing(4)
-        .width(Length::Fill)
-        .height(Length::Fill),
+        column![tab_header, space().height(6.0), tab_content,]
+            .spacing(4)
+            .width(Length::Fill)
+            .height(Length::Fill),
     )
     .padding(10)
     .width(Length::Fixed(320.0))
@@ -273,23 +276,17 @@ pub fn view_edit<'a>(
     .style(card_container);
 
     // Main Edit Layout
-    let top_row = row![
-        left_toolbar,
-        board_and_bottom,
-        right_panel,
-    ]
-    .spacing(4)
-    .width(Length::Fill)
-    .height(Length::Fill);
+    let top_row = row![left_toolbar, board_and_bottom, right_panel,]
+        .spacing(4)
+        .width(Length::Fill)
+        .height(Length::Fill);
 
-    column![
-        top_row,
-    ]
-    .spacing(4)
-    .padding(4)
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into()
+    column![top_row,]
+        .spacing(4)
+        .padding(4)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
 }
 
 fn view_left_toolbar<'a>(game: &'a ActiveGame, state: &'a EditState) -> Element<'a, Message> {
@@ -303,12 +300,16 @@ fn view_left_toolbar<'a>(game: &'a ActiveGame, state: &'a EditState) -> Element<
     };
 
     let tools_col = column![
-        text("Edit Tools").size(11).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+        text("Edit Tools").size(11).style(|_| text::Style {
+            color: Some(TEXT_MUTED)
+        }),
         make_btn(EditTool::PlayStone, "Play"),
         make_btn(EditTool::SetupBlack, "● Black"),
         make_btn(EditTool::SetupWhite, "○ White"),
         space().height(2.0),
-        text("Markers").size(11).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+        text("Markers").size(11).style(|_| text::Style {
+            color: Some(TEXT_MUTED)
+        }),
         make_btn(EditTool::Triangle, "▲ Tri"),
         make_btn(EditTool::Circle, "● Circ"),
         make_btn(EditTool::Square, "■ Sqr"),
@@ -323,16 +324,30 @@ fn view_left_toolbar<'a>(game: &'a ActiveGame, state: &'a EditState) -> Element<
             .width(Length::Fill)
             .style(primary_button)
             .on_press(Message::EstimateScore),
-        button(text(if state.show_territory { "👁 Terr: ON" } else { "👁 Terr: OFF" }).size(10))
-            .padding([4, 6])
-            .width(Length::Fill)
-            .style(secondary_button(state.show_territory))
-            .on_press(Message::ToggleTerritoryDisplay),
-        button(text(if state.show_chart { "📈 Graph: ON" } else { "📈 Graph: OFF" }).size(10))
-            .padding([4, 6])
-            .width(Length::Fill)
-            .style(secondary_button(state.show_chart))
-            .on_press(Message::ToggleShowChart),
+        button(
+            text(if state.show_territory {
+                "👁 Terr: ON"
+            } else {
+                "👁 Terr: OFF"
+            })
+            .size(10)
+        )
+        .padding([4, 6])
+        .width(Length::Fill)
+        .style(secondary_button(state.show_territory))
+        .on_press(Message::ToggleTerritoryDisplay),
+        button(
+            text(if state.show_chart {
+                "📈 Graph: ON"
+            } else {
+                "📈 Graph: OFF"
+            })
+            .size(10)
+        )
+        .padding([4, 6])
+        .width(Length::Fill)
+        .style(secondary_button(state.show_chart))
+        .on_press(Message::ToggleShowChart),
     ]
     .spacing(3)
     .width(Length::Fixed(76.0));
@@ -353,10 +368,20 @@ fn view_left_toolbar<'a>(game: &'a ActiveGame, state: &'a EditState) -> Element<
 
     let ai_gauge = container(
         column![
-            text("AI Winrate").size(10).style(|_| text::Style { color: Some(TEXT_MUTED) }),
-            text(winrate_str).size(13).style(|_| text::Style { color: Some(ACCENT_GREEN) }),
-            text(format!("Lead: {score_str}")).size(10).style(|_| text::Style { color: Some(ACCENT_BLUE) }),
-            text(engine_source).size(9).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+            text("AI Winrate").size(10).style(|_| text::Style {
+                color: Some(TEXT_MUTED)
+            }),
+            text(winrate_str).size(13).style(|_| text::Style {
+                color: Some(ACCENT_GREEN)
+            }),
+            text(format!("Lead: {score_str}"))
+                .size(10)
+                .style(|_| text::Style {
+                    color: Some(ACCENT_BLUE)
+                }),
+            text(engine_source).size(9).style(|_| text::Style {
+                color: Some(TEXT_MUTED)
+            }),
         ]
         .spacing(2)
         .align_x(Alignment::Center),
@@ -365,19 +390,13 @@ fn view_left_toolbar<'a>(game: &'a ActiveGame, state: &'a EditState) -> Element<
     .width(Length::Fill)
     .style(surface_container);
 
-    let content = column![
-        tools_col,
-        space().height(Length::Fill),
-        ai_gauge,
-    ]
-    .spacing(4)
-    .padding(4)
-    .width(Length::Fixed(84.0))
-    .height(Length::Fill);
+    let content = column![tools_col, space().height(Length::Fill), ai_gauge,]
+        .spacing(4)
+        .padding(4)
+        .width(Length::Fixed(84.0))
+        .height(Length::Fill);
 
-    container(content)
-        .style(card_container)
-        .into()
+    container(content).style(card_container).into()
 }
 
 fn view_game_info_tab<'a>(
@@ -408,10 +427,16 @@ fn view_game_info_tab<'a>(
 
     let board_size_row = row![sz_9_btn, sz_13_btn, sz_19_btn].spacing(4);
 
-    let is_jp = state.ruleset.eq_ignore_ascii_case("japanese") || state.ruleset.eq_ignore_ascii_case("jp") || state.ruleset.is_empty();
-    let is_cn = state.ruleset.eq_ignore_ascii_case("chinese") || state.ruleset.eq_ignore_ascii_case("cn") || state.ruleset.eq_ignore_ascii_case("zh");
+    let is_jp = state.ruleset.eq_ignore_ascii_case("japanese")
+        || state.ruleset.eq_ignore_ascii_case("jp")
+        || state.ruleset.is_empty();
+    let is_cn = state.ruleset.eq_ignore_ascii_case("chinese")
+        || state.ruleset.eq_ignore_ascii_case("cn")
+        || state.ruleset.eq_ignore_ascii_case("zh");
     let is_aga = state.ruleset.eq_ignore_ascii_case("aga");
-    let is_tt = state.ruleset.eq_ignore_ascii_case("tromp-taylor") || state.ruleset.eq_ignore_ascii_case("tromptaylor") || state.ruleset.eq_ignore_ascii_case("tom");
+    let is_tt = state.ruleset.eq_ignore_ascii_case("tromp-taylor")
+        || state.ruleset.eq_ignore_ascii_case("tromptaylor")
+        || state.ruleset.eq_ignore_ascii_case("tom");
 
     let rule_jp_btn = button(text("Japanese").size(11))
         .padding([4, 6])
@@ -437,15 +462,27 @@ fn view_game_info_tab<'a>(
 
     let rules_card = container(
         column![
-            text("Game Rules & Board Size").size(12).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
-            text("Board Size:").size(10).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+            text("Game Rules & Board Size")
+                .size(12)
+                .style(|_| text::Style {
+                    color: Some(TEXT_PRIMARY)
+                }),
+            text("Board Size:").size(10).style(|_| text::Style {
+                color: Some(TEXT_MUTED)
+            }),
             board_size_row,
             space().height(2.0),
-            text("Ruleset (Scoring & Ko):").size(10).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+            text("Ruleset (Scoring & Ko):")
+                .size(10)
+                .style(|_| text::Style {
+                    color: Some(TEXT_MUTED)
+                }),
             ruleset_row,
             space().height(2.0),
             row![
-                text("Komi:").size(11).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                text("Komi:").size(11).style(|_| text::Style {
+                    color: Some(TEXT_MUTED)
+                }),
                 text_input("Komi...", &format!("{:.1}", state.komi))
                     .on_input(|s| {
                         if let Ok(v) = s.parse::<f32>() {
@@ -458,7 +495,9 @@ fn view_game_info_tab<'a>(
                     .padding([2, 6])
                     .width(Length::Fixed(60.0)),
                 space().width(8.0),
-                text("Handicap:").size(11).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                text("Handicap:").size(11).style(|_| text::Style {
+                    color: Some(TEXT_MUTED)
+                }),
                 text_input("Handicap...", &format!("{}", state.handicap))
                     .on_input(|s| {
                         if let Ok(v) = s.parse::<u32>() {
@@ -496,22 +535,40 @@ fn view_game_info_tab<'a>(
         container(
             column![
                 row![
-                    text("Territory Estimation").size(12).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+                    text("Territory Estimation")
+                        .size(12)
+                        .style(|_| text::Style {
+                            color: Some(TEXT_PRIMARY)
+                        }),
                     space().width(Length::Fill),
-                    container(
-                        text(state.scoring_source.label()).size(10).style(|_| text::Style { color: Some(ACCENT_BLUE) }),
-                    )
+                    container(text(state.scoring_source.label()).size(10).style(|_| {
+                        text::Style {
+                            color: Some(ACCENT_BLUE),
+                        }
+                    }),)
                     .padding([1, 4])
                     .style(surface_container),
                 ]
                 .align_y(Alignment::Center),
-                text(winner_str).size(13).style(|_| text::Style { color: Some(ACCENT_GOLD) }),
-                text(format!("● Black: {:.1} pts (Terr: {}, Caps: {})", score.black_total, score.black_territory, score.black_prisoners))
-                    .size(11)
-                    .style(|_| text::Style { color: Some(TEXT_MUTED) }),
-                text(format!("○ White: {:.1} pts (Terr: {}, Caps: {}, Komi: {:.1})", score.white_total, score.white_territory, score.white_prisoners, score.komi))
-                    .size(11)
-                    .style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                text(winner_str).size(13).style(|_| text::Style {
+                    color: Some(ACCENT_GOLD)
+                }),
+                text(format!(
+                    "● Black: {:.1} pts (Terr: {}, Caps: {})",
+                    score.black_total, score.black_territory, score.black_prisoners
+                ))
+                .size(11)
+                .style(|_| text::Style {
+                    color: Some(TEXT_MUTED)
+                }),
+                text(format!(
+                    "○ White: {:.1} pts (Terr: {}, Caps: {}, Komi: {:.1})",
+                    score.white_total, score.white_territory, score.white_prisoners, score.komi
+                ))
+                .size(11)
+                .style(|_| text::Style {
+                    color: Some(TEXT_MUTED)
+                }),
                 space().height(4.0),
                 save_score_btn,
             ]
@@ -522,10 +579,14 @@ fn view_game_info_tab<'a>(
     } else {
         container(
             column![
-                text("Score Estimation").size(12).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+                text("Score Estimation").size(12).style(|_| text::Style {
+                    color: Some(TEXT_PRIMARY)
+                }),
                 text("Click [📊 Score] on the toolbar to evaluate territory.")
                     .size(11)
-                    .style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                    .style(|_| text::Style {
+                        color: Some(TEXT_MUTED)
+                    }),
             ]
             .spacing(2)
             .padding(8),
@@ -536,8 +597,14 @@ fn view_game_info_tab<'a>(
     // 3. Black Player Card
     let b_human_btn = button(text("Human").size(11))
         .padding([3, 6])
-        .style(secondary_button(matches!(state.player_black_controller, PlayerController::Human)))
-        .on_press(Message::EditPlayerController(StoneColor::Black, PlayerController::Human));
+        .style(secondary_button(matches!(
+            state.player_black_controller,
+            PlayerController::Human
+        )))
+        .on_press(Message::EditPlayerController(
+            StoneColor::Black,
+            PlayerController::Human,
+        ));
 
     let mut b_controllers = row![b_human_btn].spacing(4);
     for (idx, profile) in config.engines.iter().enumerate() {
@@ -548,13 +615,20 @@ fn view_game_info_tab<'a>(
         let btn = button(text(&profile.name).size(11))
             .padding([3, 6])
             .style(secondary_button(is_sel))
-            .on_press(Message::EditPlayerController(StoneColor::Black, PlayerController::Engine(idx)));
+            .on_press(Message::EditPlayerController(
+                StoneColor::Black,
+                PlayerController::Engine(idx),
+            ));
         b_controllers = b_controllers.push(btn);
     }
 
     let black_card = container(
         column![
-            text("● Black Player Info (PB / BR)").size(12).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+            text("● Black Player Info (PB / BR)")
+                .size(12)
+                .style(|_| text::Style {
+                    color: Some(TEXT_PRIMARY)
+                }),
             row![
                 text_input("Player Name...", &state.player_black_name)
                     .on_input(|s| Message::EditPlayerName(StoneColor::Black, s))
@@ -568,7 +642,9 @@ fn view_game_info_tab<'a>(
                     .width(Length::FillPortion(1)),
             ]
             .spacing(4),
-            text("Controller:").size(10).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+            text("Controller:").size(10).style(|_| text::Style {
+                color: Some(TEXT_MUTED)
+            }),
             b_controllers,
         ]
         .spacing(4)
@@ -579,8 +655,14 @@ fn view_game_info_tab<'a>(
     // 4. White Player Card
     let w_human_btn = button(text("Human").size(11))
         .padding([3, 6])
-        .style(secondary_button(matches!(state.player_white_controller, PlayerController::Human)))
-        .on_press(Message::EditPlayerController(StoneColor::White, PlayerController::Human));
+        .style(secondary_button(matches!(
+            state.player_white_controller,
+            PlayerController::Human
+        )))
+        .on_press(Message::EditPlayerController(
+            StoneColor::White,
+            PlayerController::Human,
+        ));
 
     let mut w_controllers = row![w_human_btn].spacing(4);
     for (idx, profile) in config.engines.iter().enumerate() {
@@ -591,13 +673,20 @@ fn view_game_info_tab<'a>(
         let btn = button(text(&profile.name).size(11))
             .padding([3, 6])
             .style(secondary_button(is_sel))
-            .on_press(Message::EditPlayerController(StoneColor::White, PlayerController::Engine(idx)));
+            .on_press(Message::EditPlayerController(
+                StoneColor::White,
+                PlayerController::Engine(idx),
+            ));
         w_controllers = w_controllers.push(btn);
     }
 
     let white_card = container(
         column![
-            text("○ White Player Info (PW / WR)").size(12).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+            text("○ White Player Info (PW / WR)")
+                .size(12)
+                .style(|_| text::Style {
+                    color: Some(TEXT_PRIMARY)
+                }),
             row![
                 text_input("Player Name...", &state.player_white_name)
                     .on_input(|s| Message::EditPlayerName(StoneColor::White, s))
@@ -611,7 +700,9 @@ fn view_game_info_tab<'a>(
                     .width(Length::FillPortion(1)),
             ]
             .spacing(4),
-            text("Controller:").size(10).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+            text("Controller:").size(10).style(|_| text::Style {
+                color: Some(TEXT_MUTED)
+            }),
             w_controllers,
         ]
         .spacing(4)
@@ -644,7 +735,9 @@ fn view_game_info_tab<'a>(
         let main_mins = state.main_time_minutes;
         tc_details = tc_details.push(
             row![
-                text("Main Time (m):").size(11).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                text("Main Time (m):").size(11).style(|_| text::Style {
+                    color: Some(TEXT_MUTED)
+                }),
                 text_input("Mins", &main_mins.to_string())
                     .on_input(move |s| {
                         if let Ok(v) = s.parse::<u32>() {
@@ -667,7 +760,9 @@ fn view_game_info_tab<'a>(
             let inc = state.fischer_increment_seconds;
             tc_details = tc_details.push(
                 row![
-                    text("Increment (s):").size(11).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                    text("Increment (s):").size(11).style(|_| text::Style {
+                        color: Some(TEXT_MUTED)
+                    }),
                     text_input("Sec", &inc.to_string())
                         .on_input(move |s| {
                             if let Ok(v) = s.parse::<u32>() {
@@ -689,7 +784,9 @@ fn view_game_info_tab<'a>(
             let s = state.byoyomi_period_seconds;
             tc_details = tc_details.push(
                 row![
-                    text("Periods:").size(11).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                    text("Periods:").size(11).style(|_| text::Style {
+                        color: Some(TEXT_MUTED)
+                    }),
                     text_input("Periods", &p.to_string())
                         .on_input(move |v_str| {
                             if let Ok(v) = v_str.parse::<u32>() {
@@ -701,7 +798,9 @@ fn view_game_info_tab<'a>(
                         .size(11)
                         .padding([2, 6])
                         .width(Length::Fixed(45.0)),
-                    text("Sec / Period:").size(11).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                    text("Sec / Period:").size(11).style(|_| text::Style {
+                        color: Some(TEXT_MUTED)
+                    }),
                     text_input("Sec", &s.to_string())
                         .on_input(move |v_str| {
                             if let Ok(v) = v_str.parse::<u32>() {
@@ -723,7 +822,9 @@ fn view_game_info_tab<'a>(
             let s = state.canadian_period_seconds;
             tc_details = tc_details.push(
                 row![
-                    text("Stones:").size(11).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                    text("Stones:").size(11).style(|_| text::Style {
+                        color: Some(TEXT_MUTED)
+                    }),
                     text_input("Stones", &st.to_string())
                         .on_input(move |v_str| {
                             if let Ok(v) = v_str.parse::<u32>() {
@@ -735,7 +836,9 @@ fn view_game_info_tab<'a>(
                         .size(11)
                         .padding([2, 6])
                         .width(Length::Fixed(45.0)),
-                    text("Period (s):").size(11).style(|_| text::Style { color: Some(TEXT_MUTED) }),
+                    text("Period (s):").size(11).style(|_| text::Style {
+                        color: Some(TEXT_MUTED)
+                    }),
                     text_input("Sec", &s.to_string())
                         .on_input(move |v_str| {
                             if let Ok(v) = v_str.parse::<u32>() {
@@ -758,9 +861,17 @@ fn view_game_info_tab<'a>(
     let time_control_card = container(
         column![
             row![
-                text("⏱ Time Control (TM / OT)").size(12).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+                text("⏱ Time Control (TM / OT)")
+                    .size(12)
+                    .style(|_| text::Style {
+                        color: Some(TEXT_PRIMARY)
+                    }),
                 space().width(Length::Fill),
-                text(state.to_time_control().label()).size(10).style(|_| text::Style { color: Some(ACCENT_GOLD) }),
+                text(state.to_time_control().label())
+                    .size(10)
+                    .style(|_| text::Style {
+                        color: Some(ACCENT_GOLD)
+                    }),
             ]
             .align_y(Alignment::Center),
             tc_modes_row,
@@ -824,7 +935,9 @@ fn view_evaluation_chart<'a>(
                 }
                 let node = game.tree().get_node(nid);
                 if let Some(n) = node {
-                    if n.get_property(&PropertyKey::B).is_some() || n.get_property(&PropertyKey::W).is_some() {
+                    if n.get_property(&PropertyKey::B).is_some()
+                        || n.get_property(&PropertyKey::W).is_some()
+                    {
                         move_num += 1;
                     }
                     curr = n.first_child;
@@ -838,22 +951,32 @@ fn view_evaluation_chart<'a>(
     // Detect engine source from active running AI engine or current node properties
     let cur_node = game.tree().current();
     let engine_source = if engine_mgr.is_continuous_analyzing() {
-        engine_mgr.active_profile_name().unwrap_or_else(|| "KataGo (Default)".to_string())
+        engine_mgr
+            .active_profile_name()
+            .unwrap_or_else(|| "KataGo (Default)".to_string())
     } else {
         cur_node
             .get_property_str(&PropertyKey::Custom("AI_ENGINE".to_string()))
             .or_else(|| {
-                game.tree().nodes.iter().find_map(|n| n.get_property_str(&PropertyKey::Custom("AI_ENGINE".to_string())))
+                game.tree()
+                    .nodes
+                    .iter()
+                    .find_map(|n| n.get_property_str(&PropertyKey::Custom("AI_ENGINE".to_string())))
             })
             .unwrap_or("Internal Engine")
             .to_string()
     };
 
-    let source_badge = container(
-        text(format!("⚡ {engine_source}")).size(10).style(|_| text::Style { color: Some(ACCENT_BLUE) }),
-    )
-    .padding([2, 6])
-    .style(surface_container);
+    let source_badge =
+        container(
+            text(format!("⚡ {engine_source}"))
+                .size(10)
+                .style(|_| text::Style {
+                    color: Some(ACCENT_BLUE),
+                }),
+        )
+        .padding([2, 6])
+        .style(surface_container);
 
     let winrate_btn = button(text("Winrate %").size(11))
         .padding([2, 8])
@@ -865,14 +988,26 @@ fn view_evaluation_chart<'a>(
         .style(secondary_button(state.chart_mode == ChartMode::ScoreLead))
         .on_press(Message::SetChartMode(ChartMode::ScoreLead));
 
-    let toggle_chart_btn = button(text(if state.show_chart { "▲ Hide" } else { "▼ Show" }).size(11))
-        .padding([2, 6])
-        .style(secondary_button(false))
-        .on_press(Message::ToggleShowChart);
+    let toggle_chart_btn = button(
+        text(if state.show_chart {
+            "▲ Hide"
+        } else {
+            "▼ Show"
+        })
+        .size(11),
+    )
+    .padding([2, 6])
+    .style(secondary_button(false))
+    .on_press(Message::ToggleShowChart);
 
     let hover_text = if let Some(m_num) = state.chart_hovered_move {
         if let Some(pt) = state.chart_data.find_by_move(m_num) {
-            format!("Move {}: {:.1}% Winrate (Lead: {:+.1})", m_num, pt.winrate_percentage(), pt.score_lead)
+            format!(
+                "Move {}: {:.1}% Winrate (Lead: {:+.1})",
+                m_num,
+                pt.winrate_percentage(),
+                pt.score_lead
+            )
         } else {
             format!("Move {m_num}")
         }
@@ -886,13 +1021,17 @@ fn view_evaluation_chart<'a>(
         .on_press(Message::StartBatchAnalysis(100));
 
     let header_row = row![
-        text("📊 Evaluation Graph").size(12).style(|_| text::Style { color: Some(ACCENT_GOLD) }),
+        text("📊 Evaluation Graph").size(12).style(|_| text::Style {
+            color: Some(ACCENT_GOLD)
+        }),
         source_badge,
         winrate_btn,
         score_btn,
         analyze_game_btn,
         space().width(Length::Fill),
-        text(hover_text).size(11).style(|_| text::Style { color: Some(TEXT_PRIMARY) }),
+        text(hover_text).size(11).style(|_| text::Style {
+            color: Some(TEXT_PRIMARY)
+        }),
         space().width(8.0),
         toggle_chart_btn,
     ]
@@ -909,20 +1048,12 @@ fn view_evaluation_chart<'a>(
             .height(Length::Fixed(105.0))
             .view();
 
-        column![
-            header_row,
-            chart_element,
-        ]
-        .spacing(4)
-        .width(Length::Fill)
-        .into()
+        column![header_row, chart_element,]
+            .spacing(4)
+            .width(Length::Fill)
+            .into()
     } else {
-        column![
-            header_row,
-        ]
-        .spacing(2)
-        .width(Length::Fill)
-        .into()
+        column![header_row,].spacing(2).width(Length::Fill).into()
     }
 }
 
@@ -944,9 +1075,11 @@ fn view_bottom_panel<'a>(
     };
 
     let node_info_col = column![
-        text(format!("Node: {}", cur_id)).size(12).style(|_| text::Style {
-            color: Some(ACCENT_GOLD)
-        }),
+        text(format!("Node: {}", cur_id))
+            .size(12)
+            .style(|_| text::Style {
+                color: Some(ACCENT_GOLD)
+            }),
         text(move_desc).size(11).style(|_| text::Style {
             color: Some(TEXT_PRIMARY)
         }),
@@ -955,14 +1088,12 @@ fn view_bottom_panel<'a>(
     .width(Length::Fixed(150.0));
 
     // Comment editor field
-    let comment_input_field = text_input(
-        "Write node comment (SGF comment)...",
-        &state.comment_input,
-    )
-    .on_input(Message::CommentChanged)
-    .on_submit(Message::ApplyComment)
-    .padding([5, 8])
-    .size(12);
+    let comment_input_field =
+        text_input("Write node comment (SGF comment)...", &state.comment_input)
+            .on_input(Message::CommentChanged)
+            .on_submit(Message::ApplyComment)
+            .padding([5, 8])
+            .size(12);
 
     let save_comment_btn = button(text("Save").size(12))
         .padding([4, 10])
@@ -981,13 +1112,9 @@ fn view_bottom_panel<'a>(
 
     if state.show_chart {
         let chart_section = view_evaluation_chart(game, state, engine_mgr);
-        let content = column![
-            chart_section,
-            space().height(2.0),
-            comment_row,
-        ]
-        .spacing(4)
-        .padding([6, 8]);
+        let content = column![chart_section, space().height(2.0), comment_row,]
+            .spacing(4)
+            .padding([6, 8]);
 
         container(content)
             .width(Length::Fill)
@@ -1000,10 +1127,7 @@ fn view_bottom_panel<'a>(
             .on_press(Message::ToggleShowChart);
 
         let content = column![
-            row![
-                space().width(Length::Fill),
-                show_chart_btn,
-            ].align_y(Alignment::Center),
+            row![space().width(Length::Fill), show_chart_btn,].align_y(Alignment::Center),
             comment_row,
         ]
         .spacing(2)

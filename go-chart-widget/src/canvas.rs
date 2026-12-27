@@ -352,7 +352,9 @@ impl<'a, Message> ChartProgram<'a, Message> {
 
                 // Inline badge text
                 let badge_text = match self.mode {
-                    ChartMode::Winrate => format!("Move {}: {:.1}%", hovered_step, point.winrate_percentage()),
+                    ChartMode::Winrate => {
+                        format!("Move {}: {:.1}%", hovered_step, point.winrate_percentage())
+                    }
                     ChartMode::ScoreLead => {
                         let sign = if point.score_lead >= 0.0 { "+" } else { "" };
                         format!("Move {}: {}{:.1} pts", hovered_step, sign, point.score_lead)
