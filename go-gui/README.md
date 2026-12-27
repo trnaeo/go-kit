@@ -9,6 +9,7 @@ The flagship desktop application of the `go-kit` ecosystem, built with pure Rust
 ### 1. 🎮 Play Mode
 - **Flexible Match Configurations:** Human vs. Human, Human vs. AI (e.g. GNU Go, KataGo), and autonomous Bot vs. Bot.
 - **Natural Match Pacing:** Configurable bot move delay (100ms – 2.0s) simulating human deliberation.
+- **Match Control:** Bot vs. Bot games begin with *Start Match* and can be paused and resumed at any time; engines can be stopped and restarted independently.
 - **Endgame & Scoring Phase:** Automated dead stone detection and territory scoring with visual status overlays.
 
 ### 2. 🔍 Edit & Review Mode

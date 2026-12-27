@@ -233,19 +233,25 @@ pub fn view_header<'a>(
     let is_both_bots = matches!(game.player_black.controller, PlayerController::Engine(_))
         && matches!(game.player_white.controller, PlayerController::Engine(_));
 
-    let engine_btn = if is_both_bots {
-        if is_bot_match_running {
-            button(text("Pause Match").size(11))
-                .padding([5, 8])
-                .style(danger_button)
-                .on_press(Message::ToggleBotMatch)
-        } else {
-            button(text("Start Match").size(11))
-                .padding([5, 8])
-                .style(primary_button)
-                .on_press(Message::ToggleBotMatch)
-        }
-    } else {
+    // A bot vs bot game is paused once it has moves but is not running
+    let is_match_paused = is_both_bots && !is_bot_match_running && game.tree().len() > 1;
+
+    let match_btn = is_both_bots.then(|| {
+        let (label, style): (_, fn(&iced::Theme, button::Status) -> button::Style) =
+            if is_bot_match_running {
+                ("Pause Match", danger_button)
+            } else if is_match_paused {
+                ("Resume Match", primary_button)
+            } else {
+                ("Start Match", primary_button)
+            };
+        button(text(label).size(11))
+            .padding([5, 8])
+            .style(style)
+            .on_press(Message::ToggleBotMatch)
+    });
+
+    let engine_btn = {
         let is_running = engine_mgr.status(EngineSlot::General) != EngineStatus::Disconnected
             || engine_mgr.status(EngineSlot::Black) != EngineStatus::Disconnected
             || engine_mgr.status(EngineSlot::White) != EngineStatus::Disconnected;
@@ -255,16 +261,18 @@ pub fn view_header<'a>(
         } else {
             "Start Engine"
         };
-        let style = if is_running {
-            danger_button
-        } else {
-            primary_button
-        };
-
-        button(text(btn_label).size(11))
+        let btn = button(text(btn_label).size(11))
             .padding([5, 8])
-            .style(style)
-            .on_press(Message::ToggleEngine)
+            .on_press(Message::ToggleEngine);
+
+        // Next to the match button the engine toggle is the secondary action
+        if is_both_bots {
+            btn.style(secondary_button(false))
+        } else if is_running {
+            btn.style(danger_button)
+        } else {
+            btn.style(primary_button)
+        }
     };
 
     let analysis_active = engine_mgr.is_continuous_analyzing();
@@ -295,6 +303,10 @@ pub fn view_header<'a>(
             text("Match Running").size(11).style(|_| text::Style {
                 color: Some(ACCENT_GREEN),
             })
+        } else if is_match_paused {
+            text("Match Paused").size(11).style(|_| text::Style {
+                color: Some(ACCENT_GOLD),
+            })
         } else if b_status == EngineStatus::Idle
             || w_status == EngineStatus::Idle
             || gen_status == EngineStatus::Idle
@@ -309,7 +321,10 @@ pub fn view_header<'a>(
         }
     };
 
-    let engine_row = row![status_indicator, engine_btn, analysis_toggle_btn]
+    let engine_row = row![status_indicator]
+        .push(match_btn)
+        .push(engine_btn)
+        .push(analysis_toggle_btn)
         .spacing(6)
         .align_y(Alignment::Center);
 

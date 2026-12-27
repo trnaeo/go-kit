@@ -39,6 +39,8 @@ pub struct GoGuiApp {
     hover_point: Option<Point>,
     toast_message: Option<String>,
     is_bot_match_running: bool,
+    /// Bumped whenever queued bot moves must not be requested anymore (pause, new game).
+    bot_move_epoch: u64,
     analysis_tracker: AnalysisTracker,
     last_clock_tick: Option<std::time::Instant>,
 }
@@ -84,6 +86,7 @@ impl Default for GoGuiApp {
             hover_point: None,
             toast_message: None,
             is_bot_match_running: false,
+            bot_move_epoch: 0,
             analysis_tracker: AnalysisTracker::default(),
             last_clock_tick: None,
         };
@@ -249,18 +252,22 @@ impl GoGuiApp {
                 self.game.set_player_black(player_black);
                 self.game.set_player_white(player_white);
                 self.apply_handicap(self.config.rules.handicap);
-                self.is_bot_match_running = false;
-                self.set_toast("New game started.".to_string());
 
-                // Bot-Spieler brauchen eine laufende Engine; bereits laufende werden nur neu synchronisiert
-                let has_bot_player = [StoneColor::Black, StoneColor::White].iter().any(|&c| {
-                    matches!(
-                        self.game.player_info(c).controller,
-                        PlayerController::Engine(_)
-                    )
-                });
-                if has_bot_player && !self.engine_mgr.is_any_running() {
-                    self.start_required_engines_for_players();
+                if self.is_bot_vs_bot() {
+                    // Bot gegen Bot läuft erst mit "Start Match" los
+                    self.set_toast("New game ready. Press \"Start Match\" to begin.".to_string());
+                } else {
+                    self.set_toast("New game started.".to_string());
+                    // Ein Bot-Gegner braucht eine laufende Engine; bereits laufende werden nur neu synchronisiert
+                    let has_bot_player = [StoneColor::Black, StoneColor::White].iter().any(|&c| {
+                        matches!(
+                            self.game.player_info(c).controller,
+                            PlayerController::Engine(_)
+                        )
+                    });
+                    if has_bot_player && !self.engine_mgr.is_any_running() {
+                        self.start_required_engines_for_players();
+                    }
                 }
                 self.start_game()
             }
@@ -313,6 +320,11 @@ impl GoGuiApp {
 
             Message::NavigateTo(node_id) => {
                 if self.game.navigate_to(node_id) {
+                    // Die Bots würden sonst an der angesprungenen Stellung sofort weiterspielen
+                    if self.is_bot_match_running {
+                        self.pause_bot_match();
+                        self.set_toast("Bot match paused.".to_string());
+                    }
                     self.board_cache.invalidate_stones();
                     self.sync_board_presentation();
                     if self.mode == AppMode::Edit {
@@ -362,22 +374,44 @@ impl GoGuiApp {
 
             // --- Engine & Bot Match Actions ---
             Message::ToggleBotMatch => {
-                self.is_bot_match_running = !self.is_bot_match_running;
                 if self.is_bot_match_running {
-                    self.start_required_engines_for_players();
-                    self.set_toast("Bot vs Bot match started.".to_string());
-                    self.trigger_next_bot_move_if_needed()
-                } else {
-                    self.set_toast("Bot match paused.".to_string());
-                    Task::none()
+                    let bot_is_thinking = [EngineSlot::Black, EngineSlot::White]
+                        .iter()
+                        .any(|&slot| self.engine_mgr.awaits_move(slot));
+                    self.pause_bot_match();
+                    self.set_toast(if bot_is_thinking {
+                        "Bot match paused. The move in progress will still be played.".to_string()
+                    } else {
+                        "Bot match paused.".to_string()
+                    });
+                    return Task::none();
                 }
+
+                if self.game.is_game_over() || self.play_state.scoring_phase {
+                    self.set_toast("The game is over. Start a new game first.".to_string());
+                    return Task::none();
+                }
+
+                let is_resume = self.game.tree().len() > 1;
+                self.is_bot_match_running = true;
+                self.ensure_engines_for_bot_players();
+                if self.game.time_control() != libgo_core::TimeControl::None {
+                    self.game.start_clock();
+                    self.last_clock_tick = Some(std::time::Instant::now());
+                }
+                self.set_toast(if is_resume {
+                    "Bot match resumed.".to_string()
+                } else {
+                    "Bot vs Bot match started.".to_string()
+                });
+                self.trigger_next_bot_move_if_needed()
             }
 
             Message::ToggleEngine => {
                 if self.engine_mgr.is_any_running() {
                     self.engine_mgr.stop_all();
                     self.engine_mgr.set_continuous_analyzing(false);
-                    self.is_bot_match_running = false;
+                    self.stop_bot_match_with_engines();
                     self.board_data.heatmap.clear();
                     self.analysis_tracker.clear();
                     self.set_toast("Go engine stopped.".to_string());
@@ -408,7 +442,7 @@ impl GoGuiApp {
             Message::StopEngine => {
                 self.engine_mgr.stop_all();
                 self.engine_mgr.set_continuous_analyzing(false);
-                self.is_bot_match_running = false;
+                self.stop_bot_match_with_engines();
                 self.board_data.heatmap.clear();
                 self.analysis_tracker.clear();
                 Task::none()
@@ -447,10 +481,12 @@ impl GoGuiApp {
                     return Task::none();
                 }
 
-                // Wenn bereits ein Kind-Knoten im SGF existiert, gehe einen Zug vorwärts
-                if self.game.tree().nodes[self.game.tree().current.0]
-                    .first_child
-                    .is_some()
+                // Wenn bereits ein Kind-Knoten im SGF existiert, gehe einen Zug vorwärts.
+                // Ein laufendes Bot-Match spielt dagegen von der aktuellen Stellung aus weiter.
+                if !self.is_bot_match_running
+                    && self.game.tree().nodes[self.game.tree().current.0]
+                        .first_child
+                        .is_some()
                 {
                     return self.update(Message::StepForward);
                 }
@@ -461,6 +497,7 @@ impl GoGuiApp {
                 }
 
                 let color = self.game.current_turn();
+                let epoch = self.bot_move_epoch;
                 let delay = self.config.system.bot_move_delay_ms;
                 Task::perform(
                     async move {
@@ -471,12 +508,13 @@ impl GoGuiApp {
                         });
                         let _ = rx.await;
                     },
-                    move |_| Message::BotMoveDelayPassed(color),
+                    move |_| Message::BotMoveDelayPassed(color, epoch),
                 )
             }
 
-            Message::BotMoveDelayPassed(color) => {
-                if self.game.current_turn() != color {
+            Message::BotMoveDelayPassed(color, epoch) => {
+                // Inzwischen pausiert oder neues Spiel: dieser Zug wird nicht mehr angefordert
+                if epoch != self.bot_move_epoch || self.game.current_turn() != color {
                     return Task::none();
                 }
 
@@ -762,8 +800,14 @@ impl GoGuiApp {
             }
 
             Message::EngineDisconnected(slot) => {
+                // Meldung eines absichtlich gestoppten oder bereits neu gestarteten Prozesses
+                if !self.engine_mgr.active_slots().contains(&slot)
+                    || self.engine_mgr.is_slot_running(slot)
+                {
+                    return Task::none();
+                }
                 self.engine_mgr.notify_disconnected(slot);
-                self.is_bot_match_running = false;
+                self.stop_bot_match_with_engines();
                 self.set_toast(format!(
                     "Go engine [{}] process disconnected or exited.",
                     slot.label()
@@ -902,9 +946,11 @@ impl GoGuiApp {
 
                 // Noch kein Zug gespielt: Das ist ein Spielstart, also in den PLAY-Modus wechseln
                 if self.game.tree().len() == 1 {
-                    self.set_toast(
-                        "Game rules, handicap & player info applied. Game started.".to_string(),
-                    );
+                    self.set_toast(if self.is_bot_vs_bot() {
+                        "Game info applied. Press \"Start Match\" to begin.".to_string()
+                    } else {
+                        "Game rules, handicap & player info applied. Game started.".to_string()
+                    });
                     return self.start_game();
                 }
 
@@ -1535,10 +1581,58 @@ impl GoGuiApp {
         }
     }
 
+    fn is_bot_vs_bot(&self) -> bool {
+        matches!(
+            self.game.player_black.controller,
+            PlayerController::Engine(_)
+        ) && matches!(
+            self.game.player_white.controller,
+            PlayerController::Engine(_)
+        )
+    }
+
+    /// Stops asking the bots for further moves and halts the clock. A move an engine is
+    /// already computing still arrives and is played.
+    fn pause_bot_match(&mut self) {
+        self.is_bot_match_running = false;
+        self.bot_move_epoch += 1;
+        self.game.pause_clock();
+    }
+
+    /// The engines are gone: a bot vs bot game cannot continue until they are started again.
+    fn stop_bot_match_with_engines(&mut self) {
+        if self.is_bot_vs_bot() {
+            self.pause_bot_match();
+        } else {
+            self.is_bot_match_running = false;
+        }
+    }
+
+    /// Starts the engine of every bot player whose slot is not running, leaving running
+    /// engines untouched.
+    fn ensure_engines_for_bot_players(&mut self) {
+        for (color, slot) in [
+            (StoneColor::Black, EngineSlot::Black),
+            (StoneColor::White, EngineSlot::White),
+        ] {
+            let controller = self.game.player_info(color).controller.clone();
+            if let PlayerController::Engine(idx) = controller
+                && !self.engine_mgr.is_slot_running(slot)
+                && let Some(profile) = self.config.engines.get(idx).cloned()
+            {
+                let _ = self.engine_mgr.start_slot(slot, idx, &profile);
+                self.sync_engine_slot_with_game(slot);
+            }
+        }
+    }
+
     /// Switches to Play mode and gets the current game going: engines synced to the position,
     /// clock running for the player to move, and the bot asked to move if it is its turn.
+    /// A bot vs bot game is only set up; it begins with "Start Match".
     fn start_game(&mut self) -> Task<Message> {
         self.mode = AppMode::Play;
+        self.is_bot_match_running = false;
+        self.bot_move_epoch += 1;
         self.play_state.scoring_phase = false;
         self.play_state.dead_stones.clear();
         self.play_state.score_result = None;
@@ -1551,6 +1645,9 @@ impl GoGuiApp {
         self.trigger_ai_analysis_if_active();
 
         self.last_clock_tick = None;
+        if self.is_bot_vs_bot() {
+            return Task::none();
+        }
         if self.game.time_control() != libgo_core::TimeControl::None {
             self.game.start_clock();
             self.last_clock_tick = Some(std::time::Instant::now());
@@ -1813,8 +1910,16 @@ impl GoGuiApp {
         let turn = self.game.current_turn();
         let player_info = self.game.player_info(turn);
 
+        // Bot gegen Bot spielt nur, solange das Match läuft; gegen einen Menschen antwortet
+        // der Bot, sobald seine Engine läuft.
+        let bots_may_move = if self.is_bot_vs_bot() {
+            self.is_bot_match_running
+        } else {
+            self.is_bot_match_running || self.engine_mgr.is_any_running()
+        };
+
         if let PlayerController::Engine(_) = player_info.controller
-            && (self.is_bot_match_running || self.engine_mgr.is_any_running())
+            && bots_may_move
         {
             // Synchronize time_left with GTP bots
             let (b_time, b_ot) = self.game.clock_black().to_sgf_time_left();

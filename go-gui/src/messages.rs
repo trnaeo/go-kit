@@ -107,7 +107,8 @@ pub enum Message {
     // --- Autonomous Bot & Match Controls ---
     ToggleBotMatch,
     TriggerBotMove(StoneColor),
-    BotMoveDelayPassed(StoneColor),
+    /// Color to move and the bot-move epoch at the time the move was queued.
+    BotMoveDelayPassed(StoneColor, u64),
 
     // --- Play Mode UI ---
     SetPlayTab(PlayTab),
