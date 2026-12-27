@@ -229,25 +229,32 @@ impl GoGuiApp {
                     RuleSet::Japanese
                 };
                 let time_control = self.config.rules.time_control.to_time_control();
+                // Spieler (Mensch / Bot) der bisherigen Partie für die neue Partie beibehalten
+                let player_black = self.game.player_black().clone();
+                let player_white = self.game.player_white().clone();
                 self.game = ActiveGame::with_time_control(
                     self.config.rules.board_size,
                     ruleset,
                     self.config.rules.komi,
                     time_control,
                 );
-                self.board_cache.clear();
-                self.sync_board_presentation();
+                self.game.set_player_black(player_black);
+                self.game.set_player_white(player_white);
+                self.apply_handicap(self.config.rules.handicap);
                 self.is_bot_match_running = false;
-                self.last_clock_tick = None;
                 self.set_toast("New game started.".to_string());
 
-                if self.engine_mgr.is_any_running() {
-                    self.engine_mgr.broadcast_command(GtpCommand::ClearBoard);
-                    self.engine_mgr
-                        .broadcast_command(GtpCommand::BoardSize(self.game.board_size() as u8));
+                // Bot-Spieler brauchen eine laufende Engine; bereits laufende werden nur neu synchronisiert
+                let has_bot_player = [StoneColor::Black, StoneColor::White].iter().any(|&c| {
+                    matches!(
+                        self.game.player_info(c).controller,
+                        PlayerController::Engine(_)
+                    )
+                });
+                if has_bot_player && !self.engine_mgr.is_any_running() {
+                    self.start_required_engines_for_players();
                 }
-                self.trigger_ai_analysis_if_active();
-                Task::none()
+                self.start_game()
             }
 
             Message::OpenSgfPrompt => Task::perform(pick_sgf_open(), Message::SgfFileOpened),
@@ -830,6 +837,14 @@ impl GoGuiApp {
                 self.config.rules.komi = self.edit_state.komi;
                 self.config.rules.handicap = self.edit_state.handicap;
                 self.config.rules.ruleset = self.edit_state.ruleset.clone();
+                let tc = &mut self.config.rules.time_control;
+                tc.mode = self.edit_state.time_control_mode.clone();
+                tc.main_time_minutes = self.edit_state.main_time_minutes.max(1);
+                tc.fischer_increment_seconds = self.edit_state.fischer_increment_seconds.max(1);
+                tc.byoyomi_periods = self.edit_state.byoyomi_periods.max(1);
+                tc.byoyomi_period_seconds = self.edit_state.byoyomi_period_seconds.max(1);
+                tc.canadian_stones = self.edit_state.canadian_stones.max(1);
+                tc.canadian_period_seconds = self.edit_state.canadian_period_seconds.max(1);
                 let _ = save_config(&self.config);
 
                 // 2. Spielwerte anwenden
@@ -856,6 +871,15 @@ impl GoGuiApp {
                 self.board_cache.clear();
                 self.sync_board_presentation();
                 self.start_required_engines_for_players();
+
+                // Noch kein Zug gespielt: Das ist ein Spielstart, also in den PLAY-Modus wechseln
+                if self.game.tree().len() == 1 {
+                    self.set_toast(
+                        "Game rules, handicap & player info applied. Game started.".to_string(),
+                    );
+                    return self.start_game();
+                }
+
                 for slot in self.engine_mgr.active_slots() {
                     self.sync_engine_slot_with_game(slot);
                 }
@@ -1480,6 +1504,29 @@ impl GoGuiApp {
         if self.game.tree().current == root {
             self.game.navigate_to(root);
         }
+    }
+
+    /// Switches to Play mode and gets the current game going: engines synced to the position,
+    /// clock running for the player to move, and the bot asked to move if it is its turn.
+    fn start_game(&mut self) -> Task<Message> {
+        self.mode = AppMode::Play;
+        self.play_state.scoring_phase = false;
+        self.play_state.dead_stones.clear();
+        self.play_state.score_result = None;
+        self.board_cache.clear();
+        self.sync_board_presentation();
+
+        for slot in self.engine_mgr.active_slots() {
+            self.sync_engine_slot_with_game(slot);
+        }
+        self.trigger_ai_analysis_if_active();
+
+        self.last_clock_tick = None;
+        if self.game.time_control() != libgo_core::TimeControl::None {
+            self.game.start_clock();
+            self.last_clock_tick = Some(std::time::Instant::now());
+        }
+        self.trigger_next_bot_move_if_needed()
     }
 
     fn start_required_engines_for_players(&mut self) {
