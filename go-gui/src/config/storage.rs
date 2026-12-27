@@ -26,23 +26,19 @@ pub fn get_config_path() -> PathBuf {
 /// Loads the application configuration from disk, falling back to defaults if not found.
 pub fn load_config() -> AppConfig {
     let path = get_config_path();
-    if path.exists() {
-        if let Ok(contents) = fs::read_to_string(&path) {
-            if let Ok(config) = serde_json::from_str::<AppConfig>(&contents) {
+    if path.exists()
+        && let Ok(contents) = fs::read_to_string(&path)
+            && let Ok(config) = serde_json::from_str::<AppConfig>(&contents) {
                 return config;
             }
-        }
-    }
 
     // Local fallback check
     let local_path = PathBuf::from(CONFIG_FILE_NAME);
-    if local_path.exists() {
-        if let Ok(contents) = fs::read_to_string(&local_path) {
-            if let Ok(config) = serde_json::from_str::<AppConfig>(&contents) {
+    if local_path.exists()
+        && let Ok(contents) = fs::read_to_string(&local_path)
+            && let Ok(config) = serde_json::from_str::<AppConfig>(&contents) {
                 return config;
             }
-        }
-    }
 
     let default_config = AppConfig::default();
     let _ = save_config(&default_config);

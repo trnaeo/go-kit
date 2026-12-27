@@ -55,24 +55,18 @@ impl<'a> Program<Message, Theme, Renderer> for TreeProgram<'a> {
         bounds: Rectangle,
         cursor: Cursor,
     ) -> Option<Action<Message>> {
-        let cursor_pos = match cursor.position_in(bounds) {
-            Some(p) => p,
-            None => return None,
-        };
+        let cursor_pos = cursor.position_in(bounds)?;
 
         let layout_map = compute_tree_layout(self.tree, self.offset_y);
 
-        match event {
-            iced::Event::Mouse(mouse::Event::ButtonPressed(Button::Left)) => {
-                for (id, layout) in &layout_map {
-                    let dx = cursor_pos.x - layout.pos.x;
-                    let dy = cursor_pos.y - layout.pos.y;
-                    if dx * dx + dy * dy <= (NODE_RADIUS + 4.0) * (NODE_RADIUS + 4.0) {
-                        return Some(Action::publish(Message::SelectTreeNode(*id)));
-                    }
+        if let iced::Event::Mouse(mouse::Event::ButtonPressed(Button::Left)) = event {
+            for (id, layout) in &layout_map {
+                let dx = cursor_pos.x - layout.pos.x;
+                let dy = cursor_pos.y - layout.pos.y;
+                if dx * dx + dy * dy <= (NODE_RADIUS + 4.0) * (NODE_RADIUS + 4.0) {
+                    return Some(Action::publish(Message::SelectTreeNode(*id)));
                 }
             }
-            _ => {}
         }
 
         None
@@ -92,8 +86,8 @@ impl<'a> Program<Message, Theme, Renderer> for TreeProgram<'a> {
         // 1. Draw Branch Edges (lines between parents and children)
         for (id, node) in self.tree.nodes.iter().enumerate() {
             let node_id = NodeId(id);
-            if let Some(parent_id) = node.parent {
-                if let (Some(child_layout), Some(parent_layout)) =
+            if let Some(parent_id) = node.parent
+                && let (Some(child_layout), Some(parent_layout)) =
                     (layout_map.get(&node_id), layout_map.get(&parent_id))
                 {
                     let is_main = child_layout.is_mainline && parent_layout.is_mainline;
@@ -110,7 +104,6 @@ impl<'a> Program<Message, Theme, Renderer> for TreeProgram<'a> {
                     let line_path = Path::line(parent_layout.pos, child_layout.pos);
                     frame.stroke(&line_path, line_stroke);
                 }
-            }
         }
 
         // 2. Draw Nodes

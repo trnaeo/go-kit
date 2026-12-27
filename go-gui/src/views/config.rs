@@ -519,7 +519,7 @@ fn view_rules_time_form<'a>(config: &'a AppConfig) -> Element<'a, Message> {
 }
 
 fn format_seconds(s: u32) -> String {
-    if s >= 60 && s % 60 == 0 {
+    if s >= 60 && s.is_multiple_of(60) {
         format!("{} min", s / 60)
     } else if s >= 60 {
         format!("{}m {}s", s / 60, s % 60)

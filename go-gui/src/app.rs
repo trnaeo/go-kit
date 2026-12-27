@@ -856,10 +856,10 @@ impl GoGuiApp {
             }
 
             Message::EnginePathChosen(idx, path_opt) => {
-                if let Some(path) = path_opt {
-                    if let Some(engine) = self.config.engines.get_mut(idx) {
-                        engine.executable = path.to_string_lossy().to_string();
-                    }
+                if let Some(path) = path_opt
+                    && let Some(engine) = self.config.engines.get_mut(idx)
+                {
+                    engine.executable = path.to_string_lossy().to_string();
                 }
                 Task::none()
             }
@@ -969,10 +969,10 @@ impl GoGuiApp {
                     go_chart_widget::ChartEvent::Clicked(move_num) => {
                         let chart_data =
                             go_chart_widget::ChartData::from_game_tree(self.game.tree());
-                        if let Some(pt) = chart_data.find_by_move(move_num) {
-                            if let Some(node_idx) = pt.node_id {
-                                return self.update(Message::NavigateTo(NodeId(node_idx)));
-                            }
+                        if let Some(pt) = chart_data.find_by_move(move_num)
+                            && let Some(node_idx) = pt.node_id
+                        {
+                            return self.update(Message::NavigateTo(NodeId(node_idx)));
                         }
                     }
                     go_chart_widget::ChartEvent::Hovered(move_opt) => {
@@ -1047,7 +1047,7 @@ impl GoGuiApp {
                 match self.mode {
                     AppMode::Play => {
                         if let Some(ref score) = self.play_state.score_result.clone() {
-                            self.game.apply_score_to_sgf(&score);
+                            self.game.apply_score_to_sgf(score);
                             self.set_toast(format!(
                                 "Score accepted & saved to SGF: {}",
                                 score.result_str
@@ -1056,7 +1056,7 @@ impl GoGuiApp {
                     }
                     AppMode::Edit => {
                         if let Some(ref score) = self.edit_state.score_estimation.clone() {
-                            self.game.apply_score_to_sgf(&score);
+                            self.game.apply_score_to_sgf(score);
                             self.set_toast(format!(
                                 "Estimated score saved to SGF: {}",
                                 score.result_str
@@ -1645,7 +1645,7 @@ impl GoGuiApp {
             if Some(slot) != source_slot {
                 let _ = self
                     .engine_mgr
-                    .send_slot_command(slot, GtpCommand::Play(gtp_color, vertex.clone()));
+                    .send_slot_command(slot, GtpCommand::Play(gtp_color, vertex));
             }
         }
     }
@@ -1654,23 +1654,23 @@ impl GoGuiApp {
         let turn = self.game.current_turn();
         let player_info = self.game.player_info(turn);
 
-        if let PlayerController::Engine(_) = player_info.controller {
-            if self.is_bot_match_running || self.engine_mgr.is_any_running() {
-                // Synchronize time_left with GTP bots
-                let (b_time, b_ot) = self.game.clock_black().to_sgf_time_left();
-                let (w_time, w_ot) = self.game.clock_white().to_sgf_time_left();
-                self.engine_mgr.broadcast_command(GtpCommand::TimeLeft {
-                    color: libgo_gtp::Color::Black,
-                    time: b_time.max(0.0) as u32,
-                    stones: b_ot.unwrap_or(0),
-                });
-                self.engine_mgr.broadcast_command(GtpCommand::TimeLeft {
-                    color: libgo_gtp::Color::White,
-                    time: w_time.max(0.0) as u32,
-                    stones: w_ot.unwrap_or(0),
-                });
-                return Task::done(Message::TriggerBotMove(turn));
-            }
+        if let PlayerController::Engine(_) = player_info.controller
+            && (self.is_bot_match_running || self.engine_mgr.is_any_running())
+        {
+            // Synchronize time_left with GTP bots
+            let (b_time, b_ot) = self.game.clock_black().to_sgf_time_left();
+            let (w_time, w_ot) = self.game.clock_white().to_sgf_time_left();
+            self.engine_mgr.broadcast_command(GtpCommand::TimeLeft {
+                color: libgo_gtp::Color::Black,
+                time: b_time.max(0.0) as u32,
+                stones: b_ot.unwrap_or(0),
+            });
+            self.engine_mgr.broadcast_command(GtpCommand::TimeLeft {
+                color: libgo_gtp::Color::White,
+                time: w_time.max(0.0) as u32,
+                stones: w_ot.unwrap_or(0),
+            });
+            return Task::done(Message::TriggerBotMove(turn));
         }
         Task::none()
     }
@@ -1745,18 +1745,18 @@ impl GoGuiApp {
                     for &dead_pt in &self.play_state.dead_stones {
                         new_data.markers.push((dead_pt, Marker::Cross));
                     }
-                    if self.play_state.show_territory {
-                        if let Some(ref score) = self.play_state.score_result {
-                            for pt in &score.black_territory_points {
-                                new_data
-                                    .markers
-                                    .push((*pt, Marker::Territory(StoneColor::Black)));
-                            }
-                            for pt in &score.white_territory_points {
-                                new_data
-                                    .markers
-                                    .push((*pt, Marker::Territory(StoneColor::White)));
-                            }
+                    if self.play_state.show_territory
+                        && let Some(ref score) = self.play_state.score_result
+                    {
+                        for pt in &score.black_territory_points {
+                            new_data
+                                .markers
+                                .push((*pt, Marker::Territory(StoneColor::Black)));
+                        }
+                        for pt in &score.white_territory_points {
+                            new_data
+                                .markers
+                                .push((*pt, Marker::Territory(StoneColor::White)));
                         }
                     }
                 } else {
@@ -1766,15 +1766,14 @@ impl GoGuiApp {
                         .retain(|(_, m)| !matches!(m, Marker::Territory(_)));
                     if self.play_state.show_ownership_heatmap
                         && self.engine_mgr.is_continuous_analyzing()
+                        && let Some(analysis) = self.analysis_tracker.latest_analysis()
                     {
-                        if let Some(analysis) = self.analysis_tracker.latest_analysis() {
-                            let territory_markers = AnalysisTracker::extract_ownership_markers(
-                                analysis,
-                                self.game.board_size(),
-                                |pt| new_data.stone_at(pt).is_some(),
-                            );
-                            new_data.markers.extend(territory_markers);
-                        }
+                        let territory_markers = AnalysisTracker::extract_ownership_markers(
+                            analysis,
+                            self.game.board_size(),
+                            |pt| new_data.stone_at(pt).is_some(),
+                        );
+                        new_data.markers.extend(territory_markers);
                     }
                 }
             }
@@ -1798,15 +1797,14 @@ impl GoGuiApp {
                         .retain(|(_, m)| !matches!(m, Marker::Territory(_)));
                     if self.edit_state.show_ownership_heatmap
                         && self.engine_mgr.is_continuous_analyzing()
+                        && let Some(analysis) = self.analysis_tracker.latest_analysis()
                     {
-                        if let Some(analysis) = self.analysis_tracker.latest_analysis() {
-                            let territory_markers = AnalysisTracker::extract_ownership_markers(
-                                analysis,
-                                self.game.board_size(),
-                                |pt| new_data.stone_at(pt).is_some(),
-                            );
-                            new_data.markers.extend(territory_markers);
-                        }
+                        let territory_markers = AnalysisTracker::extract_ownership_markers(
+                            analysis,
+                            self.game.board_size(),
+                            |pt| new_data.stone_at(pt).is_some(),
+                        );
+                        new_data.markers.extend(territory_markers);
                     }
                 }
             }
@@ -1965,19 +1963,20 @@ impl GoGuiApp {
             if show_pv && let Some(analysis) = self.analysis_tracker.latest_analysis() {
                 let board_size = self.game.board_size();
                 for m in &analysis.moves {
-                    if let Some(cand_pt) = gtp_to_widget(&m.move_vertex, board_size) {
-                        if cand_pt == point && !m.pv.is_empty() {
-                            self.board_data.ghost_stone = Some((point, self.game.current_turn()));
-                            for (step_idx, pv_vertex) in m.pv.iter().skip(1).take(8).enumerate() {
-                                if let Some(pv_pt) = gtp_to_widget(pv_vertex, board_size) {
-                                    let step_num = (step_idx + 2).to_string();
-                                    self.board_data
-                                        .markers
-                                        .push((pv_pt, Marker::Text(step_num)));
-                                }
+                    if let Some(cand_pt) = gtp_to_widget(&m.move_vertex, board_size)
+                        && cand_pt == point
+                        && !m.pv.is_empty()
+                    {
+                        self.board_data.ghost_stone = Some((point, self.game.current_turn()));
+                        for (step_idx, pv_vertex) in m.pv.iter().skip(1).take(8).enumerate() {
+                            if let Some(pv_pt) = gtp_to_widget(pv_vertex, board_size) {
+                                let step_num = (step_idx + 2).to_string();
+                                self.board_data
+                                    .markers
+                                    .push((pv_pt, Marker::Text(step_num)));
                             }
-                            return;
                         }
+                        return;
                     }
                 }
             }

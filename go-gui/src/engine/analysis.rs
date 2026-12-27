@@ -240,9 +240,9 @@ impl AnalysisTracker {
                 } else {
                     0.5
                 };
-                let mut pt = HeatmapPoint::new(m.winrate as f32, m.visits as u32, ratio);
+                let mut pt = HeatmapPoint::new(m.winrate, m.visits as u32, ratio);
                 if let Some(lead) = m.score_lead {
-                    pt = pt.with_score_lead(lead as f32);
+                    pt = pt.with_score_lead(lead);
                 }
                 heatmap.push((widget_pt, pt));
             }

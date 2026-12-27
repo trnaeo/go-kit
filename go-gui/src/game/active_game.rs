@@ -589,10 +589,9 @@ impl ActiveGame {
             .properties
             .iter_mut()
             .find(|(k, _)| *k == opp_key)
+            && let PropertyValue::List(list) = prop
         {
-            if let PropertyValue::List(list) = prop {
-                list.retain(|p| p != &sgf_pt);
-            }
+            list.retain(|p| p != &sgf_pt);
         }
 
         // 2. Add to current color setup list
@@ -666,10 +665,10 @@ impl ActiveGame {
 
         // Remove from AB, AW
         for key in &[PropertyKey::AB, PropertyKey::AW] {
-            if let Some((_, prop)) = cur_node.properties.iter_mut().find(|(k, _)| k == key) {
-                if let PropertyValue::List(list) = prop {
-                    list.retain(|p| p != &sgf_pt);
-                }
+            if let Some((_, prop)) = cur_node.properties.iter_mut().find(|(k, _)| k == key)
+                && let PropertyValue::List(list) = prop
+            {
+                list.retain(|p| p != &sgf_pt);
             }
         }
 
@@ -680,10 +679,10 @@ impl ActiveGame {
             PropertyKey::SQ,
             PropertyKey::MA,
         ] {
-            if let Some((_, prop)) = cur_node.properties.iter_mut().find(|(k, _)| k == key) {
-                if let PropertyValue::List(list) = prop {
-                    list.retain(|p| p != &sgf_pt);
-                }
+            if let Some((_, prop)) = cur_node.properties.iter_mut().find(|(k, _)| k == key)
+                && let PropertyValue::List(list) = prop
+            {
+                list.retain(|p| p != &sgf_pt);
             }
         }
 
@@ -691,10 +690,9 @@ impl ActiveGame {
             .properties
             .iter_mut()
             .find(|(k, _)| *k == PropertyKey::LB)
+            && let PropertyValue::List(list) = prop
         {
-            if let PropertyValue::List(list) = prop {
-                list.retain(|entry| !entry.starts_with(&format!("{sgf_pt}:")));
-            }
+            list.retain(|entry| !entry.starts_with(&format!("{sgf_pt}:")));
         }
 
         let core_pt = widget_to_core(point);
@@ -797,11 +795,10 @@ impl ActiveGame {
         if let Some(prop) = cur_node.get_property(&PropertyKey::LB) {
             for s in prop.as_list() {
                 let parts: Vec<&str> = s.splitn(2, ':').collect();
-                if parts.len() == 2 {
-                    if let Ok(pt) = CorePoint::from_sgf(parts[0]) {
-                        markers
-                            .push((core_to_widget(pt), WidgetMarker::Text(parts[1].to_string())));
-                    }
+                if parts.len() == 2
+                    && let Ok(pt) = CorePoint::from_sgf(parts[0])
+                {
+                    markers.push((core_to_widget(pt), WidgetMarker::Text(parts[1].to_string())));
                 }
             }
         }
@@ -1037,14 +1034,14 @@ impl ActiveGame {
             ];
 
             for (nx, ny) in neighbors {
-                if let (Some(x), Some(y)) = (nx, ny) {
-                    if !visited[y as usize][x as usize] {
-                        visited[y as usize][x as usize] = true;
-                        let n_pt = WidgetPoint::new(x, y);
-                        let n_core = widget_to_core(n_pt);
-                        if board_ref.stone_color_at(n_core) == Some(target_color) {
-                            queue.push_back(n_pt);
-                        }
+                if let (Some(x), Some(y)) = (nx, ny)
+                    && !visited[y as usize][x as usize]
+                {
+                    visited[y as usize][x as usize] = true;
+                    let n_pt = WidgetPoint::new(x, y);
+                    let n_core = widget_to_core(n_pt);
+                    if board_ref.stone_color_at(n_core) == Some(target_color) {
+                        queue.push_back(n_pt);
                     }
                 }
             }
