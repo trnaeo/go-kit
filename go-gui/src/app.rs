@@ -495,7 +495,13 @@ impl GoGuiApp {
             Message::EngineResponse(slot, resp) => {
                 match resp {
                     GtpResponse::Success { text, .. } => {
-                        self.engine_mgr.set_status(slot, EngineStatus::Idle);
+                        // Während ein genmove aussteht, treffen noch Antworten auf zuvor gesendete
+                        // Befehle (boardsize, play, time_left ...) ein. Erst die Zug-Antwort
+                        // beendet den Status "Thinking".
+                        let is_move_reply = libgo_gtp::parse_vertex(text.trim()).is_ok();
+                        if is_move_reply || self.engine_mgr.status(slot) != EngineStatus::Thinking {
+                            self.engine_mgr.set_status(slot, EngineStatus::Idle);
+                        }
                         self.engine_mgr.add_log(Some(slot), false, text.clone());
 
                         // If response is a move result from genmove
