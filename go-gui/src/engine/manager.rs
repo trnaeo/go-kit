@@ -50,12 +50,51 @@ pub struct GtpLogEntry {
     pub line: String,
 }
 
+/// Bookkeeping for the `genmove` replies still expected from one engine.
+///
+/// GTP answers commands in order but without naming them, so a move reply can only be
+/// attributed by counting. Replies requested before the engine was re-synced to another
+/// position are stale and must not be played.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct MoveReplyTracker {
+    pending: u32,
+    stale: u32,
+}
+
+impl MoveReplyTracker {
+    fn requested(&mut self) {
+        self.pending += 1;
+    }
+
+    /// Marks every reply that is still outstanding as stale.
+    fn invalidate(&mut self) {
+        self.stale = self.pending;
+    }
+
+    /// Whether a move for the current position is still being computed.
+    fn awaits_current_move(&self) -> bool {
+        self.pending > self.stale
+    }
+
+    /// Accounts for one move reply and returns whether it belongs to the current position.
+    fn received(&mut self) -> bool {
+        self.pending = self.pending.saturating_sub(1);
+        if self.stale > 0 {
+            self.stale -= 1;
+            false
+        } else {
+            true
+        }
+    }
+}
+
 /// Running process descriptor for an active engine slot.
 struct ActiveProcess {
     handle: EngineHandle,
     command_tx: Sender<GtpCommand>,
     response_rx: Arc<Mutex<Receiver<GtpResponse>>>,
     status: EngineStatus,
+    move_replies: MoveReplyTracker,
     #[allow(dead_code)]
     profile_index: usize,
     profile_name: String,
@@ -273,6 +312,7 @@ impl EngineManager {
                     command_tx: cmd_tx,
                     response_rx: Arc::new(Mutex::new(resp_rx)),
                     status: EngineStatus::Idle,
+                    move_replies: MoveReplyTracker::default(),
                     profile_index,
                     profile_name: profile.name.clone(),
                     start_time,
@@ -337,14 +377,57 @@ impl EngineManager {
     /// Sends a typed `GtpCommand` to a specific engine slot and logs it.
     pub fn send_slot_command(&mut self, slot: EngineSlot, cmd: GtpCommand) -> Result<(), String> {
         let cmd_text = cmd.to_string();
+        let is_genmove = matches!(cmd, GtpCommand::GenMove(_));
         if let Some(proc) = self.processes.get_mut(&slot) {
             proc.command_tx
                 .send(cmd)
                 .map_err(|e| format!("Failed to send GTP command: {e}"))?;
+            if is_genmove {
+                proc.move_replies.requested();
+                proc.status = EngineStatus::Thinking;
+            }
             self.add_log(Some(slot), true, cmd_text);
             Ok(())
         } else {
             Err(format!("Engine slot [{}] is not running", slot.label()))
+        }
+    }
+
+    /// Whether the slot is still computing a move for the current position.
+    pub fn awaits_move(&self, slot: EngineSlot) -> bool {
+        self.processes
+            .get(&slot)
+            .is_some_and(|p| p.move_replies.awaits_current_move())
+    }
+
+    /// Call when the engine is re-synced to another position: moves it is still computing
+    /// were requested for the old position and will be discarded when they arrive.
+    pub fn invalidate_pending_moves(&mut self, slot: EngineSlot) {
+        if let Some(proc) = self.processes.get_mut(&slot) {
+            proc.move_replies.invalidate();
+        }
+    }
+
+    /// Accounts for a move reply from the slot and updates its status. Returns `false` if
+    /// the move was requested for a position the engine has since been synced away from.
+    pub fn accept_move_reply(&mut self, slot: EngineSlot) -> bool {
+        let Some(proc) = self.processes.get_mut(&slot) else {
+            return true;
+        };
+        let is_current = proc.move_replies.received();
+        proc.status = if proc.move_replies.pending > 0 {
+            EngineStatus::Thinking
+        } else {
+            EngineStatus::Idle
+        };
+        is_current
+    }
+
+    /// Forgets all outstanding move replies of the slot. An error reply cannot be attributed
+    /// to a command, so after one the count is no longer reliable.
+    pub fn reset_move_replies(&mut self, slot: EngineSlot) {
+        if let Some(proc) = self.processes.get_mut(&slot) {
+            proc.move_replies = MoveReplyTracker::default();
         }
     }
 
@@ -484,6 +567,37 @@ mod tests {
         // Clear logs
         mgr.clear_logs();
         assert!(mgr.logs_filtered(None).is_empty());
+    }
+
+    #[test]
+    fn test_move_reply_tracker_discards_moves_for_an_old_position() {
+        let mut tracker = MoveReplyTracker::default();
+        assert!(!tracker.awaits_current_move());
+
+        // A move is requested, then the engine is synced to another position (e.g. new game)
+        tracker.requested();
+        assert!(tracker.awaits_current_move());
+        tracker.invalidate();
+        assert!(!tracker.awaits_current_move());
+
+        // A second move is requested for the new position before the first reply arrived
+        tracker.requested();
+        assert!(tracker.awaits_current_move());
+
+        assert!(
+            !tracker.received(),
+            "first reply belongs to the old position"
+        );
+        assert!(tracker.awaits_current_move());
+        assert!(
+            tracker.received(),
+            "second reply belongs to the current position"
+        );
+        assert!(!tracker.awaits_current_move());
+
+        // A move reply nobody was waiting for is still accepted
+        assert!(tracker.received());
+        assert_eq!(tracker, MoveReplyTracker::default());
     }
 
     #[test]

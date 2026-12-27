@@ -497,8 +497,8 @@ impl GoGuiApp {
                     }
                 };
 
-                if self.engine_mgr.is_slot_running(slot) {
-                    self.engine_mgr.set_status(slot, EngineStatus::Thinking);
+                // Rechnet die Engine bereits an einem Zug für diese Stellung, kein zweites genmove
+                if self.engine_mgr.is_slot_running(slot) && !self.engine_mgr.awaits_move(slot) {
                     let gtp_color = stone_color_to_gtp(color);
                     let _ = self
                         .engine_mgr
@@ -514,10 +514,25 @@ impl GoGuiApp {
                         // Befehle (boardsize, play, time_left ...) ein. Erst die Zug-Antwort
                         // beendet den Status "Thinking".
                         let is_move_reply = libgo_gtp::parse_vertex(text.trim()).is_ok();
-                        if is_move_reply || self.engine_mgr.status(slot) != EngineStatus::Thinking {
+                        let is_stale_move =
+                            is_move_reply && !self.engine_mgr.accept_move_reply(slot);
+                        if !is_move_reply && self.engine_mgr.status(slot) != EngineStatus::Thinking
+                        {
                             self.engine_mgr.set_status(slot, EngineStatus::Idle);
                         }
                         self.engine_mgr.add_log(Some(slot), false, text.clone());
+
+                        // Der Zug wurde für eine Stellung berechnet, die es nicht mehr gibt
+                        // (neues Spiel, Navigation): nicht aufs Brett setzen
+                        if is_stale_move {
+                            self.engine_mgr.add_log(
+                                Some(slot),
+                                false,
+                                "--- move ignored: the position changed since it was requested ---"
+                                    .to_string(),
+                            );
+                            return Task::none();
+                        }
 
                         // If response is a move result from genmove
                         let trimmed = text.trim();
@@ -599,6 +614,7 @@ impl GoGuiApp {
                     }
                     GtpResponse::Error { message, .. } => {
                         self.engine_mgr.set_status(slot, EngineStatus::Idle);
+                        self.engine_mgr.reset_move_replies(slot);
                         self.engine_mgr
                             .add_log(Some(slot), false, format!("Error: {message}"));
                     }
@@ -1591,6 +1607,9 @@ impl GoGuiApp {
     }
 
     fn sync_engine_slot_to_node(&mut self, slot: EngineSlot, target_node: NodeId) {
+        // Ein noch laufendes genmove galt der bisherigen Stellung der Engine
+        self.engine_mgr.invalidate_pending_moves(slot);
+
         let board_size = self.game.board_size();
         let _ = self
             .engine_mgr
