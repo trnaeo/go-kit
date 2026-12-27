@@ -105,6 +105,29 @@ impl GoGuiApp {
             subs.push(iced::time::every(Duration::from_millis(100)).map(Message::ClockTick));
         }
 
+        // --- NEU: Hotkey im Play-Modus (Leertaste oder Enter) ---
+        if self.mode == AppMode::Play {
+            subs.push(iced::keyboard::listen().filter_map(|event| {
+                if let iced::keyboard::Event::KeyPressed { key, .. } = event {
+                    match key {
+                        iced::keyboard::Key::Named(iced::keyboard::key::Named::Space)
+                        | iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter) => {
+                            Some(Message::TriggerBotMove(StoneColor::Black)) // Platzhalter-Farbe, wird in update() ignoriert bzw. überschrieben
+                        }
+                        iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowRight) => {
+                            Some(Message::StepForward)
+                        }
+                        iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowLeft) => {
+                            Some(Message::StepBackward)
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+            }));
+        }
+
         if subs.is_empty() {
             Subscription::none()
         } else {
@@ -404,7 +427,25 @@ impl GoGuiApp {
                 Task::none()
             }
 
-            Message::TriggerBotMove(color) => {
+            Message::TriggerBotMove(_) => {
+                if self.game.is_game_over() || self.play_state.scoring_phase {
+                    return Task::none();
+                }
+
+                // Wenn bereits ein Kind-Knoten im SGF existiert, gehe einen Zug vorwärts
+                if self.game.tree().nodes[self.game.tree().current.0]
+                    .first_child
+                    .is_some()
+                {
+                    return self.update(Message::StepForward);
+                }
+
+                // Ansonsten: Lasse die Engine den nächsten Zug für die aktuelle Farbe spielen
+                if !self.engine_mgr.is_any_running() {
+                    self.start_required_engines_for_players();
+                }
+
+                let color = self.game.current_turn();
                 let delay = self.config.system.bot_move_delay_ms;
                 Task::perform(
                     async move {
