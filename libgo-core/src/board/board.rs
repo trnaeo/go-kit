@@ -330,6 +330,14 @@ impl<const N: usize, const WORDS: usize> Board<N, WORDS> {
         }
     }
 
+    /// Sets the player to move, keeping the Zobrist hash in sync.
+    pub fn set_turn(&mut self, color: Color) {
+        if self.turn != color {
+            self.turn = color;
+            self.zobrist_hash ^= ZOBRIST.turn_hash();
+        }
+    }
+
     /// Resets the board to the initial empty state.
     pub fn clear(&mut self) {
         self.black = BitBoard::new();

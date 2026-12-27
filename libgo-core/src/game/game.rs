@@ -248,6 +248,25 @@ impl<const N: usize, const WORDS: usize> Game<N, WORDS> {
         score_board(&self.board, self.ruleset, self.komi, None)
     }
 
+    /// Color to move in the starting position: White once handicap stones
+    /// (`HA` >= 2 with `AB` setup stones on the root) are on the board, Black otherwise.
+    fn initial_turn(&self) -> Color {
+        let root = self.tree.root();
+        let handicap = root
+            .get_property_str(&PropertyKey::HA)
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(0);
+        let has_handicap_stones = root
+            .get_property(&PropertyKey::AB)
+            .is_some_and(|ab| !ab.as_list().is_empty());
+
+        if handicap >= 2 && has_handicap_stones {
+            Color::White
+        } else {
+            Color::Black
+        }
+    }
+
     /// Rebuilds and syncs the board state to the given node in the GameTree.
     pub fn navigate_to(&mut self, target: NodeId) -> bool {
         if target.0 >= self.tree.len() {
@@ -277,6 +296,7 @@ impl<const N: usize, const WORDS: usize> Game<N, WORDS> {
                 }
             }
         }
+        new_board.set_turn(self.initial_turn());
 
         // Replay moves and setup stones along path
         for &nid in path.iter().skip(1) {
@@ -417,6 +437,29 @@ mod tests {
         // Step forward
         game.step_forward();
         assert_eq!(game.board.black.count_ones(), 2);
+    }
+
+    #[test]
+    fn test_handicap_game_white_moves_first() {
+        let sgf = "(;SZ[19]HA[2]AB[pd][dp];W[dd];B[pp])";
+        let mut game = Game19::from_sgf(sgf).unwrap();
+
+        // Back at the starting position it is White's turn, not Black's
+        let root = game.tree.root;
+        game.navigate_to(root);
+        assert_eq!(game.board.turn, Color::White);
+        assert_eq!(game.board.zobrist_hash, game.board.compute_full_hash());
+
+        game.step_forward();
+        assert_eq!(game.board.turn, Color::Black);
+        game.step_forward();
+        assert_eq!(game.board.turn, Color::White);
+
+        // Without handicap stones Black still starts
+        let mut even = Game19::from_sgf("(;SZ[19];B[pd])").unwrap();
+        let root = even.tree.root;
+        even.navigate_to(root);
+        assert_eq!(even.board.turn, Color::Black);
     }
 
     #[test]
