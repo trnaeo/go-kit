@@ -1156,6 +1156,32 @@ mod tests {
     }
 
     #[test]
+    fn test_handicap_game_white_moves_first() {
+        let mut game = ActiveGame::new(19, RuleSet::default(), 0.5);
+        game.set_handicap(2);
+        game.apply_setup_stone(WidgetPoint::new(15, 3), WidgetStoneColor::Black);
+        game.apply_setup_stone(WidgetPoint::new(3, 15), WidgetStoneColor::Black);
+        let root = game.tree().root;
+        game.navigate_to(root);
+        assert_eq!(game.current_turn(), WidgetStoneColor::White);
+
+        // First move is recorded as a White move, then Black answers
+        game.play_at(WidgetPoint::new(3, 3)).expect("Valid move");
+        assert!(game.to_sgf().contains(";W[dd]"));
+        assert_eq!(game.current_turn(), WidgetStoneColor::Black);
+
+        // Stepping back to the start keeps White to move
+        game.navigate_to(root);
+        assert_eq!(game.current_turn(), WidgetStoneColor::White);
+
+        // Survives an SGF round trip
+        let mut loaded = ActiveGame::from_sgf(&game.to_sgf()).expect("Valid SGF");
+        let root = loaded.tree().root;
+        loaded.navigate_to(root);
+        assert_eq!(loaded.current_turn(), WidgetStoneColor::White);
+    }
+
+    #[test]
     fn test_active_game_different_sizes() {
         let mut game9 = ActiveGame::new(9, RuleSet::default(), 7.0);
         assert_eq!(game9.board_size(), 9);

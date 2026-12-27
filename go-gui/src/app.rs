@@ -819,9 +819,16 @@ impl GoGuiApp {
             }
 
             Message::ApplyGameInfo => {
+                // 1. Regeln & Handicap auch in der globalen Config merken
+                self.config.rules.board_size = self.edit_state.board_size;
+                self.config.rules.komi = self.edit_state.komi;
+                self.config.rules.handicap = self.edit_state.handicap;
+                self.config.rules.ruleset = self.edit_state.ruleset.clone();
+                let _ = save_config(&self.config);
+
+                // 2. Spielwerte anwenden
                 self.game.resize_board(self.edit_state.board_size);
                 self.game.set_komi(self.edit_state.komi);
-                self.game.set_handicap(self.edit_state.handicap);
                 self.game.set_ruleset(&self.edit_state.ruleset);
                 self.game
                     .set_time_control(self.edit_state.to_time_control());
@@ -835,15 +842,23 @@ impl GoGuiApp {
                     &self.edit_state.player_white_rank,
                     self.edit_state.player_white_controller.clone(),
                 ));
+
+                // 3. Handicap-Steine setzen
+                self.apply_handicap(self.edit_state.handicap);
+
+                // 4. Board-Cache & Engines komplett neu synchronisieren
                 self.board_cache.clear();
                 self.sync_board_presentation();
+                self.start_required_engines_for_players();
                 for slot in self.engine_mgr.active_slots() {
                     self.sync_engine_slot_with_game(slot);
                 }
-                self.set_toast(
-                    "Game rules, time control & player info applied and synced to SGF.".to_string(),
-                );
-                Task::none()
+                self.trigger_ai_analysis_if_active();
+
+                self.set_toast("Game rules, handicap & player info applied.".to_string());
+
+                // 5. Falls Weiss (z. B. KataGo) nach Handicap am Zug ist, direkt ziehen lassen
+                self.trigger_next_bot_move_if_needed()
             }
 
             // --- Config Mode UI ---
@@ -1440,6 +1455,24 @@ impl GoGuiApp {
                 Task::none()
             }
             AppMode::Config => Task::none(),
+        }
+    }
+
+    /// Records the handicap and, on an empty starting position, places the handicap stones
+    /// so that White moves first.
+    fn apply_handicap(&mut self, handicap: u32) {
+        self.game.set_handicap(handicap);
+        if handicap >= 2 && self.game.to_board_data().stones.is_empty() {
+            let size = self.game.board_size() as u8;
+            for pt in handicap_star_points(size, handicap as u8) {
+                self.game.apply_setup_stone(pt, StoneColor::Black);
+            }
+        }
+        // In der Ausgangsstellung das Zugrecht neu aus dem Spielbaum ableiten:
+        // mit Handicap-Steinen beginnt Weiss, ohne Handicap Schwarz.
+        let root = self.game.tree().root;
+        if self.game.tree().current == root {
+            self.game.navigate_to(root);
         }
     }
 
@@ -2215,5 +2248,37 @@ fn stone_color_to_gtp(color: StoneColor) -> libgo_gtp::Color {
     match color {
         StoneColor::Black => libgo_gtp::Color::Black,
         StoneColor::White => libgo_gtp::Color::White,
+    }
+}
+
+fn handicap_star_points(board_size: u8, handicap: u8) -> Vec<Point> {
+    if board_size < 9 || handicap < 2 {
+        return Vec::new();
+    }
+    let edge = if board_size >= 13 { 3 } else { 2 };
+    let max = board_size - 1 - edge;
+    let mid = board_size / 2;
+
+    // Standard-Reihenfolge der Hoshi-Punkte (0-basiert)
+    let tr = Point { x: max, y: edge }; // oben rechts
+    let bl = Point { x: edge, y: max }; // unten links
+    let br = Point { x: max, y: max }; // unten rechts
+    let tl = Point { x: edge, y: edge }; // oben links
+    let center = Point { x: mid, y: mid };
+    let ml = Point { x: edge, y: mid };
+    let mr = Point { x: max, y: mid };
+    let tm = Point { x: mid, y: edge };
+    let bm = Point { x: mid, y: max };
+
+    match handicap {
+        2 => vec![tr, bl],
+        3 => vec![tr, bl, br],
+        4 => vec![tr, bl, br, tl],
+        5 => vec![tr, bl, br, tl, center],
+        6 => vec![tr, bl, br, tl, ml, mr],
+        7 => vec![tr, bl, br, tl, ml, mr, center],
+        8 => vec![tr, bl, br, tl, ml, mr, tm, bm],
+        9 => vec![tr, bl, br, tl, ml, mr, tm, bm, center],
+        _ => Vec::new(),
     }
 }
