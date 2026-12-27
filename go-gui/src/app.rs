@@ -19,8 +19,9 @@ use crate::engine::{
 use crate::game::{ActiveGame, PlayerController, PlayerInfo};
 use crate::messages::{AppMode, ConfigCategory, EditTool, Message};
 use crate::styles::{TEXT_PRIMARY, card_container, dark_window_container};
-use crate::util::coord::{core_to_widget, gtp_to_widget, widget_to_gtp};
+use crate::util::coord::{core_to_widget, gtp_to_widget, gtp_vertex_list_to_widget, widget_to_gtp};
 use crate::util::file_dialog::{pick_engine_executable, pick_sgf_open, pick_sgf_save};
+use crate::views::play::DeadStoneSuggestion;
 use crate::views::{
     ConfigState, EditState, PlayState, view_config, view_edit, view_header, view_play,
 };
@@ -547,7 +548,14 @@ impl GoGuiApp {
 
             Message::EngineResponse(slot, resp) => {
                 match resp {
-                    GtpResponse::Success { text, .. } => {
+                    GtpResponse::Success { id, text } => {
+                        // Antworten mit Id gehören zu einer gezielten Abfrage und sind nie ein Zug
+                        if let Some(id) = id {
+                            self.engine_mgr.add_log(Some(slot), false, text.clone());
+                            self.handle_query_reply(slot, id, Some(&text));
+                            return Task::none();
+                        }
+
                         // Während ein genmove aussteht, treffen noch Antworten auf zuvor gesendete
                         // Befehle (boardsize, play, time_left ...) ein. Erst die Zug-Antwort
                         // beendet den Status "Thinking".
@@ -650,7 +658,13 @@ impl GoGuiApp {
                             }
                         }
                     }
-                    GtpResponse::Error { message, .. } => {
+                    GtpResponse::Error { id, message } => {
+                        if let Some(id) = id {
+                            self.engine_mgr
+                                .add_log(Some(slot), false, format!("Error: {message}"));
+                            self.handle_query_reply(slot, id, None);
+                            return Task::none();
+                        }
                         self.engine_mgr.set_status(slot, EngineStatus::Idle);
                         self.engine_mgr.reset_move_replies(slot);
                         self.engine_mgr
@@ -1233,6 +1247,7 @@ impl GoGuiApp {
             Message::ResumeGameFromScore => {
                 self.play_state.scoring_phase = false;
                 self.play_state.dead_stones.clear();
+                self.play_state.dead_stone_suggestion = DeadStoneSuggestion::None;
                 self.sync_board_presentation();
                 self.set_toast("Resumed match.".to_string());
                 Task::none()
@@ -1599,8 +1614,14 @@ impl GoGuiApp {
         self.game.pause_clock();
     }
 
-    /// The engines are gone: a bot vs bot game cannot continue until they are started again.
+    /// The engines are gone: a bot vs bot game cannot continue until they are started again,
+    /// and a dead-stone query to a stopped engine will not be answered.
     fn stop_bot_match_with_engines(&mut self) {
+        if let DeadStoneSuggestion::Pending { slot, .. } = self.play_state.dead_stone_suggestion
+            && !self.engine_mgr.is_slot_running(slot)
+        {
+            self.play_state.dead_stone_suggestion = DeadStoneSuggestion::None;
+        }
         if self.is_bot_vs_bot() {
             self.pause_bot_match();
         } else {
@@ -1635,6 +1656,7 @@ impl GoGuiApp {
         self.bot_move_epoch += 1;
         self.play_state.scoring_phase = false;
         self.play_state.dead_stones.clear();
+        self.play_state.dead_stone_suggestion = DeadStoneSuggestion::None;
         self.play_state.score_result = None;
         self.board_cache.clear();
         self.sync_board_presentation();
@@ -1945,8 +1967,95 @@ impl GoGuiApp {
         self.play_state.show_territory = true;
         self.is_bot_match_running = false;
         self.recalculate_score();
+        self.request_dead_stone_suggestion();
         self.set_toast("Match finished by consecutive passes: Entering Scoring Phase.".to_string());
         Task::none()
+    }
+
+    /// Asks a running engine which stones are dead in the current position, to pre-mark them
+    /// for scoring. The engine judges this from its own reading, so stones that live in seki
+    /// are not reported.
+    fn request_dead_stone_suggestion(&mut self) {
+        self.play_state.dead_stone_suggestion = DeadStoneSuggestion::None;
+
+        // Only KataGo-type engines are asked: they list all dead stones on one line. GNU Go
+        // answers with one group per line, of which only the first would arrive here.
+        // Player engines are idle once the game is over; the analysis engine is the fallback
+        // unless a batch analysis has moved it to another position.
+        let batch_active = self.analysis_tracker.is_batch_active();
+        let slot = [EngineSlot::Black, EngineSlot::White, EngineSlot::General]
+            .into_iter()
+            .find(|&slot| {
+                self.engine_mgr.is_slot_running(slot)
+                    && self.engine_mgr.is_katago_slot(slot)
+                    && !self.engine_mgr.awaits_move(slot)
+                    && !(slot == EngineSlot::General && batch_active)
+            });
+
+        if let Some(slot) = slot
+            && let Ok(query_id) = self
+                .engine_mgr
+                .send_slot_query(slot, GtpCommand::FinalStatusList("dead".to_string()))
+        {
+            self.play_state.dead_stone_suggestion = DeadStoneSuggestion::Pending {
+                slot,
+                query_id,
+                node: self.game.tree().current,
+            };
+        }
+    }
+
+    /// Handles the reply to a command sent with `EngineManager::send_slot_query`;
+    /// `reply` is `None` if the engine answered with an error.
+    fn handle_query_reply(&mut self, slot: EngineSlot, id: u32, reply: Option<&str>) {
+        let DeadStoneSuggestion::Pending {
+            slot: asked_slot,
+            query_id,
+            node,
+        } = self.play_state.dead_stone_suggestion
+        else {
+            return;
+        };
+        if asked_slot != slot || query_id != id {
+            return;
+        }
+        self.play_state.dead_stone_suggestion = DeadStoneSuggestion::None;
+
+        // The answer only fits the position it was asked for, and marks set by hand in the
+        // meantime take precedence.
+        let still_wanted = self.play_state.scoring_phase
+            && self.game.tree().current == node
+            && self.play_state.dead_stones.is_empty();
+        if let Some(reply) = reply
+            && still_wanted
+        {
+            let dead: Vec<Point> = gtp_vertex_list_to_widget(reply, self.game.board_size())
+                .into_iter()
+                .filter(|&pt| self.board_data.stone_at(pt).is_some())
+                .collect();
+            let engine = self
+                .engine_mgr
+                .profile_name(slot)
+                .unwrap_or("Engine")
+                .to_string();
+            self.set_toast(if dead.is_empty() {
+                format!("{engine} found no dead stones.")
+            } else {
+                format!(
+                    "{engine} pre-marked {} dead stone(s). Click a group to change it.",
+                    dead.len()
+                )
+            });
+            self.play_state.dead_stone_suggestion = DeadStoneSuggestion::Applied {
+                engine,
+                count: dead.len(),
+            };
+            self.play_state.dead_stones = dead;
+            self.recalculate_score();
+        }
+
+        // Any command ends a running kata-analyze stream: resume it
+        self.trigger_ai_analysis_if_active();
     }
 
     fn recalculate_score(&mut self) {

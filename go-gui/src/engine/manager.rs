@@ -110,6 +110,7 @@ pub struct EngineManager {
     active_profile_index: Option<usize>,
     global_start_time: Instant,
     debug_logging: bool,
+    next_query_id: u32,
 }
 
 impl Default for EngineManager {
@@ -127,6 +128,7 @@ impl EngineManager {
             active_profile_index: None,
             global_start_time: Instant::now(),
             debug_logging: false,
+            next_query_id: 1,
         }
     }
 
@@ -391,6 +393,26 @@ impl EngineManager {
         } else {
             Err(format!("Engine slot [{}] is not running", slot.label()))
         }
+    }
+
+    /// Sends a command tagged with a fresh GTP id and returns that id. The engine repeats the
+    /// id in its reply (`=<id> ...`), which is the only way to tell which command a reply
+    /// answers; without it, a reply like `B6` is indistinguishable from a generated move.
+    pub fn send_slot_query(&mut self, slot: EngineSlot, cmd: GtpCommand) -> Result<u32, String> {
+        let id = self.next_query_id;
+        self.next_query_id = self.next_query_id.wrapping_add(1).max(1);
+
+        // The engine channel carries bare commands, so the id travels as the leading token
+        let tagged = GtpCommand::Custom {
+            name: id.to_string(),
+            args: cmd
+                .to_string()
+                .split_whitespace()
+                .map(String::from)
+                .collect(),
+        };
+        self.send_slot_command(slot, tagged)?;
+        Ok(id)
     }
 
     /// Whether the slot is still computing a move for the current position.

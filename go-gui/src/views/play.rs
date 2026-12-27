@@ -3,6 +3,7 @@ use go_board_widget::{
 };
 use iced::widget::{button, column, container, row, scrollable, space, text};
 use iced::{Alignment, Element, Length};
+use libgo_core::tree::NodeId;
 
 use crate::config::{AppConfig, AppearanceConfig};
 use crate::engine::{EngineManager, EngineSlot};
@@ -42,6 +43,22 @@ impl ScoringSource {
     }
 }
 
+/// Where the dead stones marked in the scoring phase come from.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum DeadStoneSuggestion {
+    /// No engine was asked; stones are marked by hand.
+    #[default]
+    None,
+    /// An engine was asked for the dead stones of the position at `node`.
+    Pending {
+        slot: EngineSlot,
+        query_id: u32,
+        node: NodeId,
+    },
+    /// The engine's answer was used to pre-mark `count` stones.
+    Applied { engine: String, count: usize },
+}
+
 #[derive(Debug)]
 pub struct PlayState {
     pub active_tab: PlayTab,
@@ -52,6 +69,7 @@ pub struct PlayState {
     pub show_ownership_heatmap: bool,
     pub scoring_phase: bool,
     pub dead_stones: Vec<Point>,
+    pub dead_stone_suggestion: DeadStoneSuggestion,
     pub score_result: Option<ScoreSummary>,
     pub show_territory: bool,
     pub scoring_source: ScoringSource,
@@ -75,6 +93,7 @@ impl Default for PlayState {
             show_ownership_heatmap: false,
             scoring_phase: false,
             dead_stones: Vec::new(),
+            dead_stone_suggestion: DeadStoneSuggestion::None,
             score_result: None,
             show_territory: false,
             scoring_source: ScoringSource::InternalEngine,
@@ -500,6 +519,26 @@ fn view_scoring_panel<'a>(state: &'a PlayState) -> Element<'a, Message> {
         ]
     };
 
+    let (suggestion_text, suggestion_color) = match &state.dead_stone_suggestion {
+        DeadStoneSuggestion::None => (String::new(), TEXT_MUTED),
+        DeadStoneSuggestion::Pending { .. } => (
+            "Asking the engine which stones are dead...".to_string(),
+            ACCENT_GOLD,
+        ),
+        DeadStoneSuggestion::Applied { engine, count: 0 } => {
+            (format!("{engine} found no dead stones."), ACCENT_GREEN)
+        }
+        DeadStoneSuggestion::Applied { engine, count } => (
+            format!("{engine} pre-marked {count} dead stone(s)."),
+            ACCENT_GREEN,
+        ),
+    };
+    let suggestion_line = (!suggestion_text.is_empty()).then(|| {
+        text(suggestion_text).size(11).style(move |_| text::Style {
+            color: Some(suggestion_color),
+        })
+    });
+
     let accept_btn = button(text("✓ Accept Score").size(13))
         .padding([8, 14])
         .width(Length::Fill)
@@ -531,16 +570,19 @@ fn view_scoring_panel<'a>(state: &'a PlayState) -> Element<'a, Message> {
         text("Mark Dead Stones:").size(12).style(|_| text::Style {
             color: Some(TEXT_MUTED)
         }),
-        text("Click any dead group on the board to mark it as dead and re-evaluate territory.")
+    ]
+    .push(suggestion_line)
+    .push(
+        text("Click a group on the board to toggle it between dead and alive.")
             .size(11)
             .style(|_| text::Style {
-                color: Some(TEXT_MUTED)
+                color: Some(TEXT_MUTED),
             }),
-        space().height(Length::Fill),
-        accept_btn,
-        terr_toggle_btn,
-        resume_btn,
-    ]
+    )
+    .push(space().height(Length::Fill))
+    .push(accept_btn)
+    .push(terr_toggle_btn)
+    .push(resume_btn)
     .spacing(6)
     .width(Length::Fill)
     .height(Length::Fill);

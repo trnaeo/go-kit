@@ -48,6 +48,21 @@ pub fn widget_to_gtp(point: WidgetPoint, board_size: usize) -> Option<GtpVertex>
     Some(GtpVertex::Point(col_char, row_num))
 }
 
+/// Converts a whitespace-separated GTP vertex list (e.g. the reply to `final_status_list`)
+/// to board points, skipping anything that is not a point on the board.
+pub fn gtp_vertex_list_to_widget(list: &str, board_size: usize) -> Vec<WidgetPoint> {
+    let mut points = Vec::new();
+    for token in list.split_whitespace() {
+        if let Ok(("", vertex)) = libgo_gtp::parse_vertex(token)
+            && let Some(point) = gtp_to_widget(&vertex, board_size)
+            && !points.contains(&point)
+        {
+            points.push(point);
+        }
+    }
+    points
+}
+
 /// Formats a coordinate point as standard GTP notation string (e.g. "D4", "Q16").
 pub fn format_gtp_coord(point: WidgetPoint, board_size: usize) -> String {
     if let Some(vertex) = widget_to_gtp(point, board_size) {
@@ -79,5 +94,26 @@ mod tests {
         let gtp_tengen = widget_to_gtp(tengen, 19).unwrap();
         assert_eq!(gtp_tengen, GtpVertex::Point('K', 10));
         assert_eq!(gtp_to_widget(&gtp_tengen, 19).unwrap(), tengen);
+    }
+
+    #[test]
+    fn test_gtp_vertex_list_conversion() {
+        // B6 on 9x9: second column, row 6 from the bottom
+        assert_eq!(
+            gtp_vertex_list_to_widget("B6", 9),
+            vec![WidgetPoint::new(1, 3)]
+        );
+        assert_eq!(
+            gtp_vertex_list_to_widget(" E9 F9  G9\nF8 E9 ", 9),
+            vec![
+                WidgetPoint::new(4, 0),
+                WidgetPoint::new(5, 0),
+                WidgetPoint::new(6, 0),
+                WidgetPoint::new(5, 1),
+            ]
+        );
+        // Empty replies, passes, points off the board and other text yield nothing
+        assert!(gtp_vertex_list_to_widget("", 9).is_empty());
+        assert!(gtp_vertex_list_to_widget("pass K10 KataGo B6x", 9).is_empty());
     }
 }
