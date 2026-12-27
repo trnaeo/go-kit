@@ -52,12 +52,16 @@ impl Default for GoGuiApp {
             RuleSet::Japanese
         };
         let time_control = config.rules.time_control.to_time_control();
-        let game = ActiveGame::with_time_control(
+        let mut game = ActiveGame::with_time_control(
             config.rules.board_size,
             ruleset,
             config.rules.komi,
             time_control,
         );
+        game.player_black.controller =
+            controller_from_config(config.players.black_engine_index, &config);
+        game.player_white.controller =
+            controller_from_config(config.players.white_engine_index, &config);
         let mut board_data = game.to_board_data();
         board_data.show_coordinates = config.appearance.show_coordinates;
 
@@ -229,9 +233,13 @@ impl GoGuiApp {
                     RuleSet::Japanese
                 };
                 let time_control = self.config.rules.time_control.to_time_control();
-                // Spieler (Mensch / Bot) der bisherigen Partie für die neue Partie beibehalten
-                let player_black = self.game.player_black().clone();
-                let player_white = self.game.player_white().clone();
+                // Namen der bisherigen Partie beibehalten, Mensch / Bot kommt aus der Config
+                let mut player_black = self.game.player_black().clone();
+                let mut player_white = self.game.player_white().clone();
+                player_black.controller =
+                    controller_from_config(self.config.players.black_engine_index, &self.config);
+                player_white.controller =
+                    controller_from_config(self.config.players.white_engine_index, &self.config);
                 self.game = ActiveGame::with_time_control(
                     self.config.rules.board_size,
                     ruleset,
@@ -845,6 +853,10 @@ impl GoGuiApp {
                 tc.byoyomi_period_seconds = self.edit_state.byoyomi_period_seconds.max(1);
                 tc.canadian_stones = self.edit_state.canadian_stones.max(1);
                 tc.canadian_period_seconds = self.edit_state.canadian_period_seconds.max(1);
+                self.config.players.black_engine_index =
+                    controller_to_config(&self.edit_state.player_black_controller);
+                self.config.players.white_engine_index =
+                    controller_to_config(&self.edit_state.player_white_controller);
                 let _ = save_config(&self.config);
 
                 // 2. Spielwerte anwenden
@@ -953,6 +965,7 @@ impl GoGuiApp {
             Message::DeleteEngineProfile(idx) => {
                 if idx < self.config.engines.len() {
                     self.config.engines.remove(idx);
+                    self.config.players.engine_removed(idx);
                     if idx < self.config_state.engine_test_results.len() {
                         self.config_state.engine_test_results.remove(idx);
                     }
@@ -2301,6 +2314,22 @@ fn stone_color_to_gtp(color: StoneColor) -> libgo_gtp::Color {
     match color {
         StoneColor::Black => libgo_gtp::Color::Black,
         StoneColor::White => libgo_gtp::Color::White,
+    }
+}
+
+/// Resolves a persisted player assignment; an index without a matching engine profile
+/// falls back to a human player.
+fn controller_from_config(engine_index: Option<usize>, config: &AppConfig) -> PlayerController {
+    match engine_index {
+        Some(idx) if idx < config.engines.len() => PlayerController::Engine(idx),
+        _ => PlayerController::Human,
+    }
+}
+
+fn controller_to_config(controller: &PlayerController) -> Option<usize> {
+    match controller {
+        PlayerController::Human => None,
+        PlayerController::Engine(idx) => Some(*idx),
     }
 }
 

@@ -12,6 +12,9 @@ pub struct AppConfig {
     pub engines: Vec<EngineProfile>,
     /// Index of currently selected active engine, if any.
     pub active_engine_index: Option<usize>,
+    /// Who plays Black and White in new games (human or bot).
+    #[serde(default)]
+    pub players: PlayersConfig,
     /// General system / environment settings.
     pub system: SystemConfig,
 }
@@ -38,7 +41,30 @@ impl Default for AppConfig {
                 },
             ],
             active_engine_index: Some(0),
+            players: PlayersConfig::default(),
             system: SystemConfig::default(),
+        }
+    }
+}
+
+/// Player assignment for new games: `None` is a human player, `Some(idx)` is the bot
+/// at index `idx` in `AppConfig::engines`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PlayersConfig {
+    pub black_engine_index: Option<usize>,
+    pub white_engine_index: Option<usize>,
+}
+
+impl PlayersConfig {
+    /// Keeps the assignment pointing at the same engines after the profile at `removed_idx`
+    /// was deleted; a player using the deleted engine becomes human.
+    pub fn engine_removed(&mut self, removed_idx: usize) {
+        for slot in [&mut self.black_engine_index, &mut self.white_engine_index] {
+            *slot = match *slot {
+                Some(idx) if idx == removed_idx => None,
+                Some(idx) if idx > removed_idx => Some(idx - 1),
+                other => other,
+            };
         }
     }
 }
@@ -308,5 +334,30 @@ mod tests {
         let deserialized: AppConfig = serde_json::from_str(&json).expect("Deserialize from json");
         assert_eq!(config, deserialized);
         assert_eq!(config.engines.len(), 2);
+    }
+
+    #[test]
+    fn test_config_without_players_section_still_loads() {
+        let mut json = serde_json::to_value(AppConfig::default()).expect("Serialize to json");
+        json.as_object_mut()
+            .expect("Config is an object")
+            .remove("players");
+
+        let config: AppConfig = serde_json::from_value(json).expect("Older config loads");
+        assert_eq!(config.players, PlayersConfig::default());
+    }
+
+    #[test]
+    fn test_players_follow_engine_removal() {
+        let mut players = PlayersConfig {
+            black_engine_index: Some(1),
+            white_engine_index: Some(2),
+        };
+        players.engine_removed(1);
+        assert_eq!(players.black_engine_index, None);
+        assert_eq!(players.white_engine_index, Some(1));
+
+        players.engine_removed(3);
+        assert_eq!(players.white_engine_index, Some(1));
     }
 }

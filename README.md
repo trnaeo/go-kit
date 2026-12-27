@@ -221,6 +221,10 @@ Example default configuration:
     }
   ],
   "active_engine_index": 0,
+  "players": {
+    "black_engine_index": null,
+    "white_engine_index": null
+  },
   "system": {
     "default_player_black": "Black",
     "default_player_white": "White",
